@@ -1,12 +1,17 @@
-from datetime import timedelta
+from datetime import date, timedelta
+from importlib import import_module
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from .models import Clinic, Medication, Owner, Pet, PetOwnership, Profile, Visit
+from .migration_compat import JAKES_TEST_CHECKPOINT
+from .models import Clinic, HealthEntry, Medication, Owner, Pet, PetOwnership, Profile, Visit
 from .roles import get_access
 
 
@@ -88,39 +93,180 @@ class RecordScopeTests(TestCase):
         self.assertTrue(access.permissions["clinics_edit"])
 
 
-class LegacyMigrationTests(TransactionTestCase):
-    def test_preserves_legacy_rows_and_requires_fresh_approval(self):
-        previous = [("vert_core", "0010_remove_user_user_permissions")]
-        current = [("vert_core", "0012_migrate_legacy_access")]
-        executor = MigrationExecutor(connection)
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(current))
-        executor.migrate(previous)
-        apps = executor.loader.project_state(previous).apps
+LEGACY_BASE = [("vert_core", "0010_remove_user_user_permissions")]
+JAKES_TEST_LATEST = [("vert_core", "0012_migrate_legacy_access")]
+GAGE_LATEST = [("vert_core", "0018_health_entry_visit_medication")]
+CURRENT_SCHEMA = [("vert_core", "0020_backfill_verified_record_scope")]
 
-        accounts = apps.get_model("auth", "User")
-        owner = accounts.objects.create(
+
+class LegacyMigrationTests(TransactionTestCase):
+    def setUp(self):
+        self.addCleanup(self.restore_current_schema)
+
+    @staticmethod
+    def restore_current_schema():
+        MigrationExecutor(connection).migrate(CURRENT_SCHEMA)
+        recorder = MigrationRecorder(connection)
+        for app, name in JAKES_TEST_CHECKPOINT:
+            recorder.record_unapplied(app, name)
+
+    @staticmethod
+    def migrate(target):
+        executor = MigrationExecutor(connection)
+        executor.migrate(target)
+        return executor.loader.project_state(target).apps
+
+    def test_shared_baseline_role_text_does_not_approve_legacy_accounts(self):
+        legacy = self.migrate(LEGACY_BASE)
+        accounts = legacy.get_model("auth", "User").objects
+        legacy_profiles = legacy.get_model("vert_core", "Profile").objects
+        admin = accounts.create(username="legacy_admin")
+        provider = accounts.create(username="legacy_provider")
+        legacy_profiles.create(user=admin, role="admin")
+        legacy_profiles.create(user=provider, role="medical provider")
+
+        self.migrate(CURRENT_SCHEMA)
+
+        for account_id, role in ((admin.pk, Profile.Role.ADMIN), (provider.pk, Profile.Role.VETERINARIAN)):
+            with self.subTest(role=role):
+                account = get_user_model().objects.get(pk=account_id)
+                self.assertEqual(account.profile.role, role)
+                self.assertIsNone(account.profile.approved_at)
+                self.assertIsNone(account.profile.approved_by_id)
+                self.assertFalse(get_access(account).can_read)
+
+    def test_previous_jakes_test_checkpoint_retains_data_and_permissions(self):
+        previous = self.migrate(LEGACY_BASE)
+        accounts = previous.get_model("auth", "User")
+        owner_account = accounts.objects.create(
             username="legacy_owner", first_name="Jamie", last_name="Carter", email="Owner@EXAMPLE.TEST",
         )
-        provider = accounts.objects.create(username="legacy_provider")
-        profiles = apps.get_model("vert_core", "Profile")
-        profiles.objects.create(user=owner, role="pet owner")
-        profiles.objects.create(user=provider, role="medical provider")
-        legacy_owners = apps.get_model("vert_core", "PetOwner")
-        legacy_owners.objects.create(user=owner, home_address="Test address", emergency_contact_phone="local-only")
-        apps.get_model("vert_core", "User").objects.create(user=owner, user_name="Historical pet")
+        provider_account = accounts.objects.create(username="legacy_provider")
+        admin_account = accounts.objects.create(username="unapproved_legacy_admin")
+        profiles = previous.get_model("vert_core", "Profile")
+        profiles.objects.create(user=owner_account, role="pet owner")
+        profiles.objects.create(user=provider_account, role="medical provider")
+        profiles.objects.create(user=admin_account, role="admin")
+        previous.get_model("vert_core", "PetOwner").objects.create(
+            user=owner_account, home_address="Test address", emergency_contact_phone="local-only",
+        )
+        previous.get_model("vert_core", "MedicalProvider").objects.create(
+            user=provider_account, clinic_name="Historical clinic name",
+        )
+        previous.get_model("vert_core", "User").objects.create(user=owner_account, user_name="Historical pet")
 
-        MigrationExecutor(connection).migrate(current)
+        load_disk = MigrationLoader.load_disk
 
-        self.assertEqual(Profile.objects.get(user_id=owner.pk).role, Profile.Role.PET_OWNER)
-        provider_profile = Profile.objects.get(user_id=provider.pk)
-        self.assertEqual(provider_profile.role, Profile.Role.CLINIC_STAFF)
-        self.assertIsNone(provider_profile.approved_at)
-        self.assertIsNone(provider_profile.clinic_id)
-        self.assertFalse(get_access(get_user_model().objects.get(pk=provider.pk)).can_read)
-        migrated_owner = Owner.objects.get(user_id=owner.pk)
-        self.assertEqual(migrated_owner.email, "owner@example.test")
-        self.assertEqual(migrated_owner.address, "Test address")
-        self.assertEqual(migrated_owner.emergency_contact_phone, "")
-        apps = MigrationExecutor(connection).loader.project_state(current).apps
-        self.assertTrue(apps.get_model("vert_core", "User").objects.filter(user_name="Historical pet").exists())
-        self.assertEqual(apps.get_model("vert_core", "PetOwner").objects.get(user_id=owner.pk).emergency_contact_phone, "local-only")
+        def load_old_jakes_test(loader):
+            load_disk(loader)
+            for key in list(loader.disk_migrations):
+                if key[0] == "vert_core" and key[1] > LEGACY_BASE[0][1]:
+                    del loader.disk_migrations[key]
+            for app, name in JAKES_TEST_CHECKPOINT:
+                module = import_module(f"apps.vert_core.migration_history.{name}")
+                loader.disk_migrations[(app, name)] = module.Migration(name, app)
+
+        with patch.object(MigrationLoader, "load_disk", load_old_jakes_test):
+            old = self.migrate(JAKES_TEST_LATEST)
+
+        clinic = old.get_model("vert_core", "Clinic").objects.create(name="Approved test clinic")
+        owner = old.get_model("vert_core", "Owner").objects.get(user_id=owner_account.pk)
+        owner.clinic = clinic
+        owner.save()
+        pet = old.get_model("vert_core", "Pet").objects.create(
+            clinic=clinic, name="Previous pet", species="dog", age="5 years", adopted=None,
+        )
+        relationship = old.get_model("vert_core", "PetOwnership").objects.create(
+            pet=pet, owner=owner, is_primary=True,
+        )
+        visit = old.get_model("vert_core", "Visit").objects.create(
+            pet=pet, clinic=clinic, occurred_at=timezone.now(), reason="Previous visit",
+        )
+        medication = old.get_model("vert_core", "Medication").objects.create(
+            pet=pet, visit=visit, name="Previous medication", directions="Test record",
+            catalog_source="openfda", catalog_reference="sample-reference",
+        )
+        health = old.get_model("vert_core", "HealthEntry").objects.create(
+            pet=pet, category="allergy", name="Historical observation",
+        )
+
+        current = self.migrate(CURRENT_SCHEMA)
+        self.assertEqual(Profile.objects.get(user_id=owner_account.pk).role, Profile.Role.PET_OWNER)
+        provider = Profile.objects.get(user_id=provider_account.pk)
+        self.assertEqual(provider.role, Profile.Role.CLINIC_STAFF)
+        self.assertIsNone(provider.approved_at)
+        self.assertIsNone(Profile.objects.get(user_id=admin_account.pk).approved_at)
+        self.assertEqual(get_user_model().objects.get(pk=owner_account.pk).email, "owner@example.test")
+        result_owner = Owner.objects.get(pk=owner.pk)
+        self.assertEqual(result_owner.clinic_id, clinic.pk)
+        self.assertEqual(result_owner.address, "Test address")
+        result_pet = Pet.objects.get(pk=pet.pk)
+        self.assertEqual(result_pet.age, "5 years")
+        self.assertIsNone(result_pet.adopted)
+        self.assertIsNone(result_pet.date_of_birth)
+        self.assertEqual(result_pet.clinic_id, clinic.pk)
+        self.assertTrue(PetOwnership.objects.get(pk=relationship.pk).is_primary)
+        self.assertEqual(Visit.objects.get(pk=visit.pk).reason, "Previous visit")
+        self.assertEqual(Medication.objects.get(pk=medication.pk).catalog_reference, "sample-reference")
+        self.assertEqual(HealthEntry.objects.get(pk=health.pk).name, "Historical observation")
+        self.assertTrue(current.get_model("vert_core", "User").objects.filter(user_name="Historical pet").exists())
+        self.assertEqual(
+            current.get_model("vert_core", "PetOwner").objects.get(user_id=owner_account.pk).emergency_contact_phone,
+            "local-only",
+        )
+        archive_migration = import_module("apps.vert_core.migrations.0014_delete_medicalprovider")
+        archive = archive_migration.archive_table(connection)
+
+        def remove_fixture_archive():
+            # The normal Django flush only knows about model tables.
+            with connection.cursor() as cursor:
+                cursor.execute(f"DROP TABLE IF EXISTS {archive}")
+
+        self.addCleanup(remove_fixture_archive)
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT clinic_name FROM {archive} WHERE user_id = %s", [provider_account.pk])
+            self.assertEqual(cursor.fetchone(), ("Historical clinic name",))
+        executor = MigrationExecutor(connection)
+        self.assertEqual(executor.loader.graph.leaf_nodes("vert_core"), CURRENT_SCHEMA)
+        self.assertFalse(executor.migration_plan(CURRENT_SCHEMA))
+
+    def test_gage_checkpoint_uses_unambiguous_scope_and_keeps_all_owners(self):
+        gage = self.migrate(GAGE_LATEST)
+        accounts = gage.get_model("auth", "User").objects
+        approved_admin = accounts.create(username="approved_gage_admin")
+        reviewer = accounts.create(username="gage_admin_reviewer")
+        approval = timezone.now()
+        gage.get_model("vert_core", "Profile").objects.create(
+            user=approved_admin, role="admin", approved_at=approval, approved_by=reviewer,
+        )
+        clinics = gage.get_model("vert_core", "Clinic").objects
+        first_clinic = clinics.create(name="First test clinic")
+        second_clinic = clinics.create(name="Second test clinic")
+        owners = gage.get_model("vert_core", "Owner").objects
+        primary = owners.create(first_name="Pat", last_name="One", phone="+12695550101")
+        secondary = owners.create(first_name="Pat", last_name="Two", phone="+12695550102")
+        pets = gage.get_model("vert_core", "Pet").objects
+        first_pet = pets.create(name="One clinic", date_of_birth=date(2022, 1, 1), species="dog")
+        second_pet = pets.create(name="Two clinics", date_of_birth=date(2023, 1, 1), species="cat")
+        links = gage.get_model("vert_core", "PetOwnership").objects
+        first_link = links.create(owner=primary, pet=first_pet, is_primary=True)
+        second_link = links.create(owner=secondary, pet=first_pet, is_primary=True)
+        links.create(owner=secondary, pet=second_pet, is_primary=True)
+
+        visits = gage.get_model("vert_core", "Visit").objects
+        for pet, clinic in ((first_pet, first_clinic), (second_pet, first_clinic), (second_pet, second_clinic)):
+            visits.create(pet=pet, clinic=clinic, occurred_at=timezone.now(), reason="Gage record")
+
+        self.migrate(CURRENT_SCHEMA)
+        admin = get_user_model().objects.get(pk=approved_admin.pk)
+        self.assertEqual(admin.profile.approved_at, approval)
+        self.assertEqual(admin.profile.approved_by_id, reviewer.pk)
+        self.assertTrue(get_access(admin).is_admin)
+        self.assertEqual(Pet.objects.get(pk=first_pet.pk).clinic_id, first_clinic.pk)
+        self.assertIsNone(Pet.objects.get(pk=second_pet.pk).clinic_id)
+        self.assertEqual(Owner.objects.get(pk=primary.pk).clinic_id, first_clinic.pk)
+        self.assertIsNone(Owner.objects.get(pk=secondary.pk).clinic_id)
+        self.assertTrue(PetOwnership.objects.get(pk=first_link.pk).is_primary)
+        self.assertFalse(PetOwnership.objects.get(pk=second_link.pk).is_primary)
+        self.assertIsNone(PetOwnership.objects.get(pk=second_link.pk).archived_at)
+        self.assertEqual(Visit.objects.count(), 3)

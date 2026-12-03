@@ -1,0 +1,62 @@
+x-app: &app
+  image: vert-jakestest:local
+  build: .
+
+x-app-environment: &app-environment
+  VERT_ENV_FILE: /run/vert-app/app.env
+  DB_HOST: db
+  DB_PORT: '5432'
+  DB_SSLMODE: prefer
+  DEBUG: 'True'
+  ALLOWED_HOSTS: localhost,127.0.0.1
+
+services:
+  db:
+    image: postgres:17.12-bookworm
+    entrypoint: ["bash", "/opt/vert/compose-db-entrypoint.sh"]
+    command: ["postgres"]
+    environment:
+      POSTGRES_DB: vert
+      POSTGRES_PASSWORD_FILE: /run/vert-owner/postgres_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - db-owner:/run/vert-owner
+      - db-app:/run/vert-app
+      - ./scripts/db/compose-db-entrypoint.sh:/opt/vert/compose-db-entrypoint.sh:ro
+      - ./scripts/db/compose-db-init.sh:/docker-entrypoint-initdb.d/10-vert.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "vert_app", "-d", "vert"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
+
+  migrate:
+    <<: *app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      VERT_OWNER_ENV_FILE: /run/vert-owner/owner.env
+    volumes:
+      - db-owner:/run/vert-owner:ro
+      - db-app:/run/vert-app:ro
+    command: ["sh", "-ec", "python manage.py migrate --settings=vert.settings_owner && python manage.py db_grants --settings=vert.settings_owner"]
+
+  web:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *app-environment
+      OPENFDA_API_KEY: ${OPENFDA_API_KEY:-}
+    volumes:
+      - db-app:/run/vert-app:ro
+    ports:
+      - "127.0.0.1:${VERT_HTTP_PORT:-8000}:8000"
+
+volumes:
+  pgdata:
+  db-owner:
+  db-app:

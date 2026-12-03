@@ -82,54 +82,58 @@ function pending(feature) {
   return Promise.reject(new IntegrationPending(feature));
 }
 
+const recordApiPath = '/api/frontend';
+
 function recordPath(resource, id) {
-  return `/api/frontend/${resource}/${id == null ? '' : `${encodeURIComponent(id)}/`}`;
+  const collection = `${recordApiPath}/${resource}/`;
+  return id == null ? collection : `${collection}${encodeURIComponent(id)}/`;
 }
 
-function save(resource, values, id) {
-  return request(recordPath(resource, id), {
-    method: id == null ? 'POST' : 'PATCH',
-    body: JSON.stringify(values),
-  });
+function send(path, method, values) {
+  return request(path, { method, body: JSON.stringify(values) });
 }
 
-function archive(resource, id, updatedAt) {
-  return request(recordPath(resource, id), {
-    method: 'DELETE',
-    body: JSON.stringify({ updated_at: updatedAt }),
-  });
+function save(resource) {
+  return (values, id) =>
+    send(recordPath(resource, id), id == null ? 'POST' : 'PATCH', values);
 }
 
+function archive(resource) {
+  return (id, updatedAt) =>
+    send(recordPath(resource, id), 'DELETE', { updated_at: updatedAt });
+}
+
+// Django scopes each read and checks the role, version, and payload on writes.
 export const recordsApi = {
-  dashboard: () => request('/api/frontend/dashboard/'),
+  dashboard: () => request(recordPath('dashboard')),
   owners: () => request(recordPath('owners')),
   owner: (id) => request(recordPath('owners', id)),
-  saveOwner: (values, id) => save('owners', values, id),
-  archiveOwner: (id, updatedAt) => archive('owners', id, updatedAt),
+  saveOwner: save('owners'),
+  archiveOwner: archive('owners'),
   pets: () => request(recordPath('pets')),
   pet: (id) => request(recordPath('pets', id)),
-  savePet: (values, id) => save('pets', values, id),
-  archivePet: (id, updatedAt) => archive('pets', id, updatedAt),
+  savePet: save('pets'),
+  archivePet: archive('pets'),
   clinics: () => request(recordPath('clinics')),
   clinic: (id) => request(recordPath('clinics', id)),
-  saveClinic: (values, id) => save('clinics', values, id),
+  saveClinic: save('clinics'),
   visits: () => request(recordPath('visits')),
   visit: (id) => request(recordPath('visits', id)),
-  saveVisit: (values, id) => save('visits', values, id),
-  archiveVisit: (id, updatedAt) => archive('visits', id, updatedAt),
+  saveVisit: save('visits'),
+  archiveVisit: archive('visits'),
   medications: (petId) => request(recordPath('medications') + (
     petId == null ? '' : `?${new URLSearchParams({ pet_id: petId })}`
   )),
   medication: (id) => request(recordPath('medications', id)),
-  saveMedication: (values, id) => save('medications', values, id),
-  archiveMedication: (id, updatedAt) => archive('medications', id, updatedAt),
+  saveMedication: save('medications'),
+  archiveMedication: archive('medications'),
   searchMedications: (query, { signal, exact = false } = {}) => {
     const params = new URLSearchParams({ q: query });
     if (exact) params.set('exact', '1');
     return request(`/api/medications/catalog/?${params}`, { signal })
       .then(({ results }) => results);
   },
-  options: () => request('/api/frontend/options/'),
+  options: () => request(recordPath('options')),
   register: (_values) => pending('provider enrollment'),
   recover: (_values) => pending('requesting a password reset from this form'),
   reset: (_values) => pending('validating and using this reset link'),

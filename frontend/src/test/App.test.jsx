@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
-import { AuthContext } from '../context/AuthContext';
-import { recordsApi } from '../services/api';
+import { AuthContext, AuthProvider } from '../context/AuthContext';
+import { authApi, recordsApi } from '../services/api';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -50,6 +50,20 @@ describe('provider navigation and integration states', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'Checking your Django session',
     );
+  });
+  it('uses the session response role for the live account screen', async () => {
+    vi.spyOn(authApi, 'session').mockResolvedValue({
+      user: { id: 4, name: 'Test account', username: 'test-owner' },
+      role: 'pet_owner',
+      permissions: { owners_read: true, pets_read: true },
+    });
+    render(
+      <MemoryRouter initialEntries={['/account']}>
+        <AuthProvider><App /></AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Pet owner')).toBeInTheDocument();
+    expect(screen.queryByText('Awaiting approval')).not.toBeInTheDocument();
   });
   it('validates login, handles auth failures, and never stores credentials', async () => {
     const user = userEvent.setup();

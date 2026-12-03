@@ -1,5 +1,29 @@
 # JakesTest verification
 
+## December 3 synchronization with `database-dev`
+
+The local checkpoint was `c3e1768`. Gage's seven new commits ran from `00fd81d` through `7c0aa13`. The merge resolved eight file conflicts across Django routes, admin, roles, authentication, the record API, demo seeding, and the React API client and tests. The resolved application has one set of record routes and one active migration chain. The original checkout and the previous Windows PostgreSQL data directory were kept for reference.
+
+Gage's backend, service, serializer, normalization, and seed modules form the base of the merge. Existing `JakesTest` approval and clinic scope, edit versions, archive semantics, FDA provenance, UI behavior, and tests were merged into those modules. The previous spare API modules were removed. Migrations `0019` and `0020` add the required record extensions and conservative clinic assignment. [Migration and access runbook](DATABASE.md)
+
+| Verification | Result |
+| --- | --- |
+| Fresh PostgreSQL 17.12 on port 55433 | Migrations through `0020`, Django check, model drift, and application-role privilege checks passed. |
+| PostgreSQL Django suite | 40 passed, 0 failed, including the Gage, prior `JakesTest`, and shared-baseline migration paths. |
+| Actual previous `JakesTest` PostgreSQL copy | Upgraded the copy on port 55434 through `0020`. Clinic, profile, owner, pet, ownership, health, visit, and medication row fingerprints matched before and after. The source database control file was unchanged. |
+| SQLite Django suite | 40 passed, 0 failed. |
+| Vitest | 87 passed, 0 failed. |
+| Existing Playwright provider suite in Chrome | 11 passed, 0 failed. |
+| Full-stack Playwright in Chrome with PostgreSQL | 1 passed, 0 failed. Verified provider creation, editing, reloads, and owner access boundaries. |
+| Native Django restart and live FDA smoke check | A fresh Django process re-read the browser-created patient, visit findings, and edited FDA-linked medication. A live catalog query returned Carprofen as `NOT_REVIEWED`. |
+| Docker Compose 5.8.1 on Ubuntu WSL2 | `docker compose config --quiet` and `docker compose up --build -d` passed. The check created an owner and pet, removed and recreated all containers with volumes retained, then re-read the same pet via the API. |
+| ESLint, Vite production build, and Django asset serving | Passed. The built shell and both JS and CSS were served on three direct routes. |
+| Demo and preview seeding | Two demo runs produced identical fixture counts and both provider and owner sign-ins worked. Gage's preview seeder created three clinic-scoped datasets on the isolated database. |
+
+The remaining historical results below describe the December 2 checkpoint. Its file inventory is the original integration relative to `origin/main`. To list this synchronization's exact changes, run `git diff --name-status c3e1768 HEAD` from `JakesTest`.
+
+## December 2 integration checkpoint
+
 Verified locally on December 2, 2026 with PostgreSQL 17.12, Python 3.11.5, Django 5.2.20, Node 24.22.1, and pnpm 11.28.7. The PostgreSQL cluster used loopback port `55432`.
 
 ## Git and database

@@ -9,11 +9,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_POST
 
-from .roles import get_access
+from .access import for_request
 
 
 def session_data(request):
-    access = get_access(request.user)
+    access = for_request(request)
     user = None
     if request.user.is_authenticated:
         user = {

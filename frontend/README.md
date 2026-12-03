@@ -15,6 +15,8 @@ Open [the development app](http://127.0.0.1:5173/login). Vite forwards `/api/` a
 
 The [API contract](../API.md) covers live capabilities, request payloads, and error responses. The [integration handoff](../BACKEND_INTEGRATION_TODO.md) tracks account enrollment, audit, uploads, and other open decisions.
 
+The client uses Django’s `/api/frontend/` record routes. Edits and archives carry the version returned by the detail page. Medication search uses `/api/medications/catalog/`, and saving a selected result sends its signed catalog ID. The medication form also accepts a manually entered name.
+
 ## Checks
 
 ```powershell
@@ -25,5 +27,7 @@ pnpm --dir frontend build
 ```
 
 The provider browser suite starts Vite and uses mock responses for live calls. The [full-stack Playwright test](../TESTING_RESULTS.md) uses real Django sessions and an isolated PostgreSQL database, with the upstream FDA request mocked by the fixture server.
+
+Playwright defaults to Microsoft Edge. To use installed Google Chrome, set `$env:PLAYWRIGHT_CHANNEL = 'chrome'` before running the browser checks.
 
 The build puts the production assets in `apps/vert_core/dist`. Django serves the app shell and maps compiled assets under `/static/` during local runs. For deployment, serve the collected static assets and route the app shell, `/api/`, and `/accounts/` on the same origin. [Database setup and deployment settings](../DATABASE.md)

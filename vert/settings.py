@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from .settings_base import *  # noqa: F403
 from .settings_base import BASE_DIR
 
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(os.environ.get("VERT_ENV_FILE") or BASE_DIR / ".env")
 
 def _required_env(name):
     value = os.environ.get(name)

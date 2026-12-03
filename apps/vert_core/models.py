@@ -55,19 +55,6 @@ class PetOwner(models.Model):
     def __str__(self) -> str:
         return self.full_name or "Owner"
 
-class MedicalProvider(models.Model):
-    """Legacy provider details, retained while clinics verify memberships."""
-
-    user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
-    medical_role = models.CharField(max_length=100, blank=True)
-    veterinarian_name = models.CharField(max_length=150, blank=True)
-    clinic_name = models.CharField(max_length=150, blank=True)
-    clinic_address = models.TextField(blank=True)
-
-    def __str__(self):
-        return self.clinic_name or self.veterinarian_name or "Medical Provider"
-
-
 class Clinic(Audited, Archivable):
     name = models.CharField(max_length=150)
     address = models.TextField(blank=True, default="", db_default="")

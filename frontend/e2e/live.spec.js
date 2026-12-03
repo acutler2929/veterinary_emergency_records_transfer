@@ -92,14 +92,18 @@ test('PostgreSQL provider workflow persists records and grants the linked owner 
   const medicationId = await save(page, 'medications');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Fixture medication', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Edit medication', exact: true }).click();
+  await page.getByLabel('Medication status').selectOption('inactive');
+  expect(await save(page, 'medications')).toBe(medicationId);
+  await page.reload();
   const medication = await (await page.request.get(`/api/frontend/medications/${medicationId}/`)).json();
   expect(medication).toMatchObject({
     pet_id: Number(petId), visit_id: Number(visitId), catalog_source: 'openfda',
-    active_ingredient: 'Fixture ingredient', clinical_attention: 'NOT_REVIEWED',
+    active_ingredient: 'Fixture ingredient', clinical_attention: 'NOT_REVIEWED', status: 'inactive',
   });
 
   const owners = await (await page.request.get('/api/frontend/owners/')).json();
-  const otherOwner = owners.find((owner) => owner.last_name === 'Demo');
+  const otherOwner = owners.find((owner) => String(owner.id) !== ownerId);
   expect(otherOwner).toBeDefined();
   authorizeOwner(ownerId, username);
   const ownerBrowser = await browser.newContext({ baseURL: new URL(page.url()).origin });
@@ -109,7 +113,7 @@ test('PostgreSQL provider workflow persists records and grants the linked owner 
     await ownerPage.goto(`/pets/${petId}`);
     await expect(ownerPage.getByRole('heading', { name: petName, level: 1 })).toBeVisible();
     await expect(ownerPage.getByRole('link', {
-      name: 'Fixture medication Fictional directions recorded by the test provider Active', exact: true,
+      name: 'Fixture medication Fictional directions recorded by the test provider Inactive', exact: true,
     })).toHaveAttribute('href', `/medications/${medicationId}`);
     await expect(ownerPage.getByRole('link', { name: 'Edit pet', exact: true })).toHaveCount(0);
     await ownerPage.goto(`/visits/${visitId}`);
@@ -117,7 +121,7 @@ test('PostgreSQL provider workflow persists records and grants the linked owner 
     await expect(ownerPage.getByRole('link', { name: 'Edit documentation' })).toHaveCount(0);
     const session = await (await ownerPage.request.get('/api/frontend/session/')).json();
     expect((await ownerPage.request.patch(`/api/frontend/medications/${medicationId}/`, {
-      headers: { 'X-CSRFToken': session.csrf_token }, data: { status: 'inactive' },
+      headers: { 'X-CSRFToken': session.csrf_token }, data: { status: 'active' },
     })).status()).toBe(403);
     expect((await ownerPage.request.get(`/api/frontend/owners/${otherOwner.id}/`)).status()).toBe(404);
   } finally {

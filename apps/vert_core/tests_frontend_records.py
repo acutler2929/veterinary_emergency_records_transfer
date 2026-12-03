@@ -260,6 +260,9 @@ class FrontendRecordTests(TestCase):
         self.client.force_login(self.unapproved)
         self.assertEqual(self.client.get(API + "dashboard/").status_code, 403)
         self.assertEqual(self.client.get(API + "options/").status_code, 403)
+        response = self.json_write("post", "owners/", {"first_name": "Disallowed", "last_name": "Contact"})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Owner.objects.filter(first_name="Disallowed").exists())
         self.client.force_login(self.admin)
         self.assertEqual(self.client.get(f"{API}pets/{self.other_pet.pk}/").status_code, 200)
         response = self.json_write("post", "owners/", {
@@ -274,6 +277,20 @@ class FrontendRecordTests(TestCase):
         options = self.client.get(API + "options/").json()
         self.assertEqual([clinic["id"] for clinic in options["clinics"]], [self.clinic.pk])
         self.assertEqual([user["id"] for user in options["clinicians"]], [self.provider.pk])
+
+    def test_signed_in_provider_cannot_link_another_clinics_records(self):
+        self.client.force_login(self.provider)
+        owner = self.create_owner()
+        pet = self.create_pet(owner)
+        self.assertEqual(self.json_write("patch", f"pets/{pet['id']}/", {
+            "owner_id": self.other_owner.pk,
+        }).json()["errors"].keys(), {"owner_id"})
+        self.assertEqual(self.json_write("post", "visits/", {
+            "pet_id": self.other_pet.pk, "clinic_id": self.clinic.pk, "occurred_at": timezone.now().isoformat(),
+            "reason": "Out of scope",
+        }).json()["errors"].keys(), {"pet_id"})
+        self.assertEqual(self.client.get(API + "medications/", {"pet_id": self.other_pet.pk}).status_code, 404)
+        self.assertEqual(PetOwnership.objects.filter(pet_id=pet["id"], archived_at__isnull=True).count(), 1)
 
     def test_secondary_owner_sees_own_contact_and_reassignment_archives_old_primary(self):
         self.client.force_login(self.provider)

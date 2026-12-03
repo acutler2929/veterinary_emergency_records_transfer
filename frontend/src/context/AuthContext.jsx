@@ -46,7 +46,10 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider
       value={{
-        user: session?.user,
+        user: session?.user && {
+          ...session.user,
+          role: session.role ?? session.user.role,
+        },
         permissions: session?.permissions || {},
         loginLabel: session?.login_label || 'Account identifier',
         loading,

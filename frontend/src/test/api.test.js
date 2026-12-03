@@ -70,6 +70,24 @@ describe('Django request boundary', () => {
     expect(fetch.mock.calls[0][0]).toBe('/api/frontend/dashboard/');
     expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'same-origin' });
   });
+  it('reads records and options from their Django routes', async () => {
+    const fetch = vi.fn(async () => response([]));
+    vi.stubGlobal('fetch', fetch);
+    await recordsApi.owners();
+    await recordsApi.pet(7);
+    await recordsApi.visits();
+    await recordsApi.medications(7);
+    await recordsApi.medication(3);
+    await recordsApi.options();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+      '/api/frontend/owners/',
+      '/api/frontend/pets/7/',
+      '/api/frontend/visits/',
+      '/api/frontend/medications/?pet_id=7',
+      '/api/frontend/medications/3/',
+      '/api/frontend/options/',
+    ]);
+  });
   it('pending account and audit operations do not issue requests', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
@@ -86,6 +104,7 @@ describe('Django request boundary', () => {
     await expect(recordsApi.saveOwner({ first_name: 'Test', last_name: 'Owner' })).resolves.toEqual({ id: 42 });
     await recordsApi.saveMedication({ status: 'inactive', updated_at }, 42);
     await recordsApi.archiveVisit(42, updated_at);
+    await recordsApi.saveClinic({ name: 'Sample Clinic', updated_at }, 2);
     expect(fetch).toHaveBeenNthCalledWith(1, '/api/frontend/owners/', expect.objectContaining({ method: 'POST' }));
     expect(fetch).toHaveBeenNthCalledWith(2, '/api/frontend/medications/42/', expect.objectContaining({
       method: 'PATCH', body: JSON.stringify({ status: 'inactive', updated_at }),
@@ -93,6 +112,7 @@ describe('Django request boundary', () => {
     expect(fetch).toHaveBeenNthCalledWith(3, '/api/frontend/visits/42/', expect.objectContaining({
       method: 'DELETE', body: JSON.stringify({ updated_at }),
     }));
+    expect(fetch).toHaveBeenNthCalledWith(4, '/api/frontend/clinics/2/', expect.objectContaining({ method: 'PATCH' }));
   });
   it('searches the catalog with encoded query parameters and session cookies', async () => {
     const results = [{ id: 'signed-example', name: 'Catalog product', clinical_attention: 'NOT_REVIEWED' }];

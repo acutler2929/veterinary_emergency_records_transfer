@@ -2,12 +2,14 @@
 
 The React application uses same-origin Django session cookies. Record endpoints are under `/api/frontend/` and use trailing slashes. Send mutation data as an `application/json` object with the session's current `X-CSRFToken` header. IDs in responses are integers. Relationship inputs also accept strings containing an integer. Every response from the auth and record endpoints disables browser caching.
 
+This contract follows the record paths and view names from `database-dev`. The API uses the branch's service and serializer modules with explicit approval, clinic scope, record versions, archive operations, and FDA selection support.
+
 ## Authentication and access
 
 | Request | Body | Successful response |
 | --- | --- | --- |
 | `GET /api/frontend/session/` | None | `200` session object and CSRF cookie |
-| `POST /api/frontend/login/` | `{"login":"demo-vet","password":"your local test password"}` | `200` authenticated session with rotated CSRF token |
+| `POST /api/frontend/login/` | `{"login":"demo_provider","password":"your local test password"}` | `200` authenticated session with rotated CSRF token |
 | `POST /api/frontend/logout/` | `{}` | `200` anonymous session |
 
 An anonymous session looks like this.
@@ -131,7 +133,7 @@ Authenticated clients can request `GET /api/medications/catalog/?q=search+term`.
       "id": "<opaque signed selection>",
       "name": "Example veterinary medication",
       "active_ingredient": "Example ingredient",
-      "fda_application_number": "000-000",
+      "fda_application_number": "",
       "catalog_source": "openfda",
       "clinical_attention": "NOT_REVIEWED"
     }
@@ -141,6 +143,6 @@ Authenticated clients can request `GET /api/medications/catalog/?q=search+term`.
 
 The response may include a `warning` when live search fails but local matches are available. A failed upstream search with no local matches returns `503` with `message`. A successful search with no matches returns `200` with an empty result array. The selected `id` can be sent as `catalog_id` to save the canonical FDA metadata without a second network request.
 
-Live openFDA results use product names and metadata from veterinary adverse-event reports. [Animal and Veterinary Adverse Events endpoint](https://open.fda.gov/apis/animalandveterinary/event/)
+Live openFDA results use product names and ingredients from veterinary adverse-event reports. FDA application numbers can come from imported Green Book entries. [Animal and Veterinary Adverse Events endpoint](https://open.fda.gov/apis/animalandveterinary/event/)
 
 The preserved classification labels are High clinical attention, Additional review, Routine, and Not reviewed. New entries default to Not reviewed. Clinical review requires an agreed project policy.

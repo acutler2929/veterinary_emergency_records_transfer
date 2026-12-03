@@ -1,0 +1,405 @@
+"""Field names follow Jake's frontend/src/preview/sampleData.js and forms/fields.js."""
+import calendar
+import datetime
+import re
+from decimal import Decimal, InvalidOperation
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db.models import OuterRef, Prefetch, Subquery
+from django.db.models.functions import Coalesce, Greatest
+from django.utils import timezone
+from . import access
+from .models import Clinic, HealthEntry, Medication, Owner, Pet, PetOwnership, Profile, Visit
+from .normalize import normalize_phone
+
+OPEN_STATUSES = ("scheduled", "checked_in", "in_progress")
+RECENT_RECORD_LIMIT = 5
+PROCEDURE_LIMIT = 5
+AGE_PATTERN = re.compile(r"(\d+)\s+(year|month|week)s?", re.IGNORECASE)
+# Keys a detail response returns. A form may send them back; they are ignored, never saved.
+READ_ONLY_KEYS = {"id", "owner_name", "pet_name", "clinic_name", "clinician_name", "author", "updated_at", "active", "visits", "medications", "pets", "photo_url", "permissions"}
+DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+BIGINT_MAX = 2 ** 63 - 1  # a larger id can't name a row, and PostgreSQL would refuse to compare it
+
+#small helpers
+def person(account):
+    """An account's full name, or its username; None when there is no account."""
+    if account is None:
+        return None
+    return account.get_full_name() or account.get_username()
+
+def owner_name(owner):
+    return f"{owner.first_name} {owner.last_name}"
+
+def when(moment):
+    """ISO 8601 with the offset of TIME_ZONE."""
+    return timezone.localtime(moment).isoformat() if moment else None
+
+def day(value):
+    return value.isoformat() if value else None
+
+def choices(text_choices):
+    return [{"value": value, "label": label} for value, label in text_choices.choices]
+
+def months_before(today, months):
+    """The same day `months` months earlier; the 31st becomes the last day of a shorter month."""
+    year, month = divmod(today.year * 12 + today.month - 1 - months, 12)
+    month += 1
+    return datetime.date(year, month, min(today.day, calendar.monthrange(year, month)[1]))
+
+def birth_date_from_age(text, today):
+    """'3 years', '5 months' or '2 weeks' (any case) back from today. Raises ValueError for anything else."""
+    match = AGE_PATTERN.fullmatch(text.strip())
+    if not match:
+        raise ValueError(text)
+    number, unit = int(match[1]), match[2].lower()
+    try:
+        if unit == "week":
+            return today - datetime.timedelta(weeks=number)
+        return months_before(today, number * 12 if unit == "year" else number)
+    except (OverflowError, ValueError):  # too far back for a date
+        raise ValueError(text) from None
+
+def age_text(born, today):
+    months = (today.year - born.year) * 12 + today.month - born.month - (today.day < born.day)
+    if months >= 12:
+        number, unit = months // 12, "year"
+    elif months >= 1:
+        number, unit = months, "month"
+    else:
+        number, unit = (today - born).days // 7, "week"
+    return f"{number} {unit}{'' if number == 1 else 's'}"
+
+def shown_age(pet):
+    """The `age` a pet detail shows: text for an estimated birth date, otherwise None."""
+    if pet.age:
+        return pet.age
+    if pet.is_birth_date_estimated and pet.date_of_birth:
+        return age_text(pet.date_of_birth, timezone.localdate())
+    return None
+
+#querysets with what each shape needs, so no shape queries per row
+def with_primary_owner(request, pets):
+    primary = PetOwnership.objects.filter(
+        archived_at__isnull=True, owner__in=access.records(request, Owner),
+    ).select_related("owner").order_by("-is_primary", "pk")
+    return pets.prefetch_related(Prefetch("ownerships", queryset=primary, to_attr="primary_links"))
+
+def visit_rows(visits):
+    return visits.select_related("pet", "clinic", "clinician", "created_by")
+
+def pet_detail_rows(request, pets):
+    return with_primary_owner(request, pets).prefetch_related(
+        Prefetch("health_entries", queryset=HealthEntry.objects.filter(archived_at__isnull=True).order_by("pk"), to_attr="active_entries"),
+        Prefetch("visits", queryset=visit_rows(access.records(request, Visit)).order_by("-occurred_at", "-pk"), to_attr="open_visits"),
+        Prefetch("medications", queryset=access.records(request, Medication).order_by("-pk"), to_attr="open_medications"),
+    )
+
+#shapes
+def audit_fields(request, record, resource):
+    update = access.can_write(request, resource)
+    return {
+        "updated_at": when(record.updated_at),
+        "permissions": {"update": update, "edit": update, "archive": update and resource != "clinics"},
+    }
+
+
+def owner_item(owner):
+    return {
+        "id": owner.pk, "name": owner_name(owner), "first_name": owner.first_name, "last_name": owner.last_name,
+        "email": owner.email, "phone": owner.phone, "clinic_id": owner.clinic_id,
+    }
+
+def owner_detail(request, owner):
+    pets = with_primary_owner(request, access.records(request, Pet).filter(
+        ownerships__owner=owner, ownerships__archived_at__isnull=True,
+    ))
+    data = owner_item(owner)
+    data.update(
+        **audit_fields(request, owner, "owners"),
+        address=owner.address,
+        emergency_contact_name=owner.emergency_contact_name,
+        emergency_contact_phone=owner.emergency_contact_phone,
+        notes=owner.notes,
+        pets=[pet_item(pet) for pet in pets.order_by("name", "pk")],
+    )
+    return data
+
+def pet_item(pet):
+    link = pet.primary_links[0] if pet.primary_links else None
+    owner = link.owner if link else None
+    return {
+        "id": pet.pk, "name": pet.name, "species": pet.species, "breed": pet.breed,
+        "owner_id": owner.pk if owner else None,
+        "owner_name": owner_name(owner) if owner else "",
+        "owner_first_name": owner.first_name if owner else "",
+        "owner_last_name": owner.last_name if owner else "",
+        "owner_phone": owner.phone if owner else "",
+        "microchip_id": pet.microchip_id, "species_label": pet.get_species_display(), "clinic_id": pet.clinic_id,
+    }
+
+def procedures_text(visits):
+    """The 5 newest procedure entries among `visits` (newest first), one per line. None if none."""
+    lines = [f"{timezone.localtime(v.occurred_at).date().isoformat()} {v.reason}"
+             for v in visits if v.entry_type == Visit.EntryType.PROCEDURE][:PROCEDURE_LIMIT]
+    return "\n".join(lines) or None
+
+def critical(pet):
+    def finding(state, value):
+        return {"state": state, "text": value if state == Pet.State.RECORDED else ""}
+
+    def names(category):
+        return "\n".join(e.name for e in pet.active_entries if e.category == category)
+
+    past_visits = [
+        row for row in pet.open_visits
+        if row.occurred_at <= timezone.now() and row.status not in (Visit.Status.SCHEDULED, Visit.Status.CANCELLED)
+    ]
+    active = any(medication_is_active(m) for m in pet.open_medications)
+    return {
+        "allergies": finding(pet.allergies_state, names(HealthEntry.Category.ALLERGY)),
+        "chronic_conditions": finding(pet.chronic_conditions_state, names(HealthEntry.Category.CHRONIC_CONDITION)),
+        "procedures": finding(pet.procedures_state, pet.procedures or procedures_text(past_visits) or ""),
+        "medications": finding(Pet.State.RECORDED if active else Pet.State.UNKNOWN, ""),
+    }
+
+def pet_detail(request, pet):
+    """Needs a pet from pet_detail_rows."""
+    data = pet_item(pet)
+    data.update({
+        **audit_fields(request, pet, "pets"),
+        "date_of_birth": day(pet.date_of_birth),
+        "is_birth_date_estimated": pet.is_birth_date_estimated,
+        "age": shown_age(pet),
+        "adopted": pet.adopted,
+        "weight_lbs": str(pet.weight_lbs) if pet.weight_lbs is not None else None,
+        "sex": pet.sex, "sex_label": pet.get_sex_display(),
+        "reproductive_status": pet.reproductive_status, "reproductive_status_label": pet.get_reproductive_status_display(),
+        "microchip_status": pet.microchip_status, "color_markings": pet.color_markings, "notes": pet.notes,
+        "photo_url": None,  # photo upload is a later task
+        "critical": critical(pet),
+        "ownerships": [{"owner_id": link.owner_id, "is_primary": link.is_primary} for link in pet.primary_links],
+        "visits": [visit_item(visit) for visit in pet.open_visits],
+        "medications": [medication_detail(request, m) for m in pet.open_medications],
+    })
+    return data
+
+def clinic_item(clinic):
+    return {"id": clinic.pk, "name": clinic.name, "address": clinic.address, "phone": clinic.phone}
+
+def clinic_detail(request, clinic):
+    return {**clinic_item(clinic), **audit_fields(request, clinic, "clinics")}
+
+def visit_item(visit):
+    """Needs a visit from visit_rows."""
+    return {
+        "id": visit.pk, "status": visit.status, "pet_id": visit.pet_id, "pet_name": visit.pet.name,
+        "clinic_name": visit.clinic.name, "clinic_id": visit.clinic_id,
+        "clinician_name": person(visit.clinician), "clinician_id": visit.clinician_id,
+        "occurred_at": when(visit.occurred_at),
+        "status_label": visit.get_status_display(), "entry_type": visit.entry_type,
+        "entry_type_label": visit.get_entry_type_display(), "reason": visit.reason,
+        "presenting_concern": visit.presenting_concern,
+    }
+
+def visit_detail(request, visit):
+    """Needs a visit from visit_rows."""
+    return {
+        **visit_item(visit),
+        **audit_fields(request, visit, "visits"),
+        "brought_in_by_id": visit.brought_in_by_id if visit.brought_in_by_id and access.records(request, Owner).filter(
+            pk=visit.brought_in_by_id,
+        ).exists() else None,
+        "result": visit.result, "pre_visit_notes": visit.pre_visit_notes,
+        "examination_findings": visit.examination_findings, "diagnostic_results": visit.diagnostic_results,
+        "assessment": visit.assessment, "treatment": visit.treatment, "follow_up": visit.follow_up,
+        "notes": visit.notes, "author": person(visit.created_by),
+        "medications": [
+            medication_detail(request, row) for row in access.records(request, Medication).filter(visit=visit).order_by("pk")
+        ],
+    }
+
+def medication_is_active(medication):
+    return (medication.status == Medication.Status.ACTIVE
+            and (medication.ended_on is None or medication.ended_on >= timezone.localdate()))
+
+def medication_detail(request, medication):
+    return {
+        **audit_fields(request, medication, "medications"),
+        "id": medication.pk, "pet_id": medication.pet_id, "visit_id": medication.visit_id,
+        "name": medication.name, "directions": medication.directions, "status": medication.status,
+        "active": medication_is_active(medication), "started_on": day(medication.started_on),
+        "ended_on": day(medication.ended_on),
+        "status_label": medication.get_status_display(), "active_ingredient": medication.active_ingredient,
+        "fda_application_number": medication.fda_application_number,
+        "catalog_source": medication.catalog_source, "catalog_reference": medication.catalog_reference,
+        "clinical_attention": medication.clinical_attention,
+        "clinical_attention_label": medication.get_clinical_attention_display(),
+    }
+
+#whole responses
+def dashboard(request):
+    now = timezone.now()
+    pets = access.records(request, Pet)
+    visits = access.records(request, Visit)
+    medications = access.records(request, Medication)
+    patient_summaries = {pet.pk: pet_item(pet) for pet in with_primary_owner(request, pets).order_by("name", "pk")}
+    upcoming = visit_rows(visits).filter(status__in=OPEN_STATUSES, occurred_at__gte=now).order_by("occurred_at", "pk")
+    last_visit = visits.filter(pet_id=OuterRef("pk"), occurred_at__lte=now).exclude(
+        status__in=(Visit.Status.SCHEDULED, Visit.Status.CANCELLED),
+    ).order_by("-updated_at", "-pk")
+    last_medication = medications.filter(pet_id=OuterRef("pk")).order_by("-updated_at", "-pk")
+    recent = pets.annotate(
+        last_visit_id=Subquery(last_visit.values("pk")[:1]),
+        last_visit_at=Subquery(last_visit.values("updated_at")[:1]),
+        last_medication_id=Subquery(last_medication.values("pk")[:1]),
+        last_medication_at=Subquery(last_medication.values("updated_at")[:1]),
+    ).annotate(last_record_at=Greatest(
+        "updated_at", Coalesce("last_visit_at", "updated_at"), Coalesce("last_medication_at", "updated_at"),
+    )).order_by("-last_record_at", "-pk")[:RECENT_RECORD_LIMIT]
+    recent = list(recent)
+    recent_visits = visits.in_bulk([pet.last_visit_id for pet in recent if pet.last_visit_id])
+    recent_medications = medications.in_bulk([pet.last_medication_id for pet in recent if pet.last_medication_id])
+    return {
+        "patients": list(patient_summaries.values()),
+        "upcoming_visits": [visit_item(visit) for visit in upcoming],
+        "recent_records": [
+            latest_update(pet, patient_summaries[pet.pk], recent_visits.get(pet.last_visit_id), recent_medications.get(pet.last_medication_id))
+            for pet in recent if pet.pk in patient_summaries
+        ],
+        "owners": [owner_item(owner) for owner in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
+    }
+
+
+def latest_update(pet, summary, visit, medication):
+    activity = None
+    activity_updated = None
+    if medication and (not visit or medication.updated_at >= visit.updated_at):
+        activity = {
+            "type": "medication", "id": medication.pk, "name": medication.name,
+            "date": day(medication.started_on) or when(medication.updated_at),
+        }
+        activity_updated = medication.updated_at
+    elif visit:
+        activity = {"type": "visit", "id": visit.pk, "name": visit.reason, "date": when(visit.occurred_at)}
+        activity_updated = visit.updated_at
+    record = activity if activity_updated == pet.last_record_at else {"type": "pet", "id": pet.pk, "name": pet.name}
+    return {
+        **summary, "latest_clinical_activity": activity, "last_record_at": when(pet.last_record_at),
+        "record_kind": record["type"], "record_id": record["id"], "record_label": record["name"],
+    }
+
+
+def clinicians(request):
+    """Active accounts with an approved veterinarian profile: the only valid visit clinicians."""
+    accounts = get_user_model().objects.filter(
+        is_active=True, profile__role=Profile.Role.VETERINARIAN, profile__approved_at__lte=timezone.now(),
+        profile__clinic__in=access.records(request, Clinic),
+    )
+    return accounts.select_related("profile") if access.can_write(request, "visits") else accounts.none()
+
+def options(request):
+    visits = access.records(request, Visit).select_related("pet").order_by("-occurred_at", "-pk")
+    return {
+        "owners": [owner_item(o) for o in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
+        "pets": [pet_item(p) for p in with_primary_owner(request, access.records(request, Pet)).order_by("name", "pk")],
+        "clinics": [{"id": c.pk, "name": c.name} for c in access.records(request, Clinic).order_by("name", "pk")],
+        "clinicians": [{"id": a.pk, "name": person(a), "clinic_id": a.profile.clinic_id} for a in clinicians(request).order_by("pk")],
+        "visits": [{"id": v.pk, "pet_id": v.pet_id, "name": f"{v.pet.name} · {v.reason}"} for v in visits],
+        "species": choices(Pet.Species), "sex": choices(Pet.Sex),
+        "reproductive_statuses": choices(Pet.Reproductive), "microchip_statuses": choices(Pet.Microchip),
+        "entry_types": choices(Visit.EntryType), "health_states": choices(Pet.State),
+        "visit_statuses": choices(Visit.Status), "medication_statuses": choices(Medication.Status),
+    }
+
+#reading form values; each check raises a ValidationError on its own field
+def error(key, text):
+    return ValidationError({key: text})
+
+def refuse_unknown(body, writable):
+    unknown = sorted(set(body) - writable - READ_ONLY_KEYS)
+    if unknown:
+        raise ValidationError({key: "This field can't be saved here." for key in unknown})
+
+def text(body, key):
+    """Text, where null means blank."""
+    value = body[key]
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise error(key, "Enter text.")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise error(key, "Enter valid text.") from None
+    if "\x00" in value:
+        raise error(key, "Text can't contain a NUL character.")
+    return value.strip()
+
+def texts(body, keys):
+    return {key: text(body, key) for key in keys if key in body}
+
+def choice(body, key):
+    if not isinstance(body[key], str):
+        raise error(key, "Choose one of the listed values.")
+    return body[key]
+
+def as_id(value):
+    """A whole-number id, sent as a number or as digits (select boxes send text), or None."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,19}", value):
+        value = int(value)
+    if type(value) is int and 0 < value <= BIGINT_MAX:
+        return value
+    return None
+
+def related(body, key, rows):
+    """Find a relationship only among the rows visible to the requester."""
+    pk = as_id(body.get(key))
+    row = rows.filter(pk=pk).first() if pk else None
+    if row is None:
+        raise error(key, "Choose one of the listed records.")
+    return row
+
+def date_value(body, key):
+    value = body[key]
+    if value is None:
+        return None
+    try:
+        if isinstance(value, str) and DATE_PATTERN.fullmatch(value):
+            return datetime.date.fromisoformat(value)
+    except ValueError:
+        pass
+    raise error(key, "Enter a date as YYYY-MM-DD.")
+
+def moment(body, key):
+    """ISO 8601 date and time with an offset or Z; a time without an offset is refused."""
+    value = body.get(key)
+    try:
+        parsed = datetime.datetime.fromisoformat(value) if isinstance(value, str) and "T" in value else None
+        if parsed is not None and parsed.tzinfo is not None:
+            parsed.astimezone(datetime.timezone.utc)
+            parsed.astimezone(timezone.get_current_timezone())
+    except (OverflowError, ValueError):
+        parsed = None
+    if parsed is None or parsed.tzinfo is None:
+        raise error(key, "Enter a date and time with its offset, such as 2026-12-02T10:00:00-05:00.")
+    return parsed
+
+def phone(value, key):
+    try:
+        return normalize_phone(value)
+    except ValidationError as problem:
+        raise ValidationError({key: problem.messages}) from None
+
+def weight(value):
+    if value is None:
+        return None
+    if type(value) not in (str, int, float):
+        raise error("weight_lbs", "Enter a weight in pounds, more than 0 and less than 1000.")
+    try:
+        value = Decimal(str(value))
+        if value.is_finite() and 0 < value < 1000:
+            return value
+    except InvalidOperation:
+        pass
+    raise error("weight_lbs", "Enter a weight in pounds, more than 0 and less than 1000.")
