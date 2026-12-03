@@ -1,46 +1,96 @@
-from abc import ABC, abstractmethod
-from .models import User
+from dataclasses import dataclass
 
-class Role(ABC):
-    template_name = 'dashboard.html'
-    can_add_records = False
+from django.db.models import F, Q
+from django.utils import timezone
 
-    @abstractmethod
-    def visible_records(self, request):
-        """Return the records this role may see."""
+from .models import Clinic, Medication, Owner, Pet, ProfileRole, Visit
 
-class PetOwnerRole(Role):
-    template_name = 'owner_dashboard.html'
-    can_add_records = True
 
-    def visible_records(self, request):
-        return User.objects.filter(user=request.user)
+@dataclass(frozen=True)
+class Access:
+    role: str | None = None
+    clinic_id: int | None = None
+    owner_id: int | None = None
 
-class MedicalProviderRole(Role):
-    template_name = 'provider_dashboard.html'
-    can_add_records = True
+    @property
+    def is_admin(self):
+        return self.role == ProfileRole.ADMIN
 
-    def visible_records(self, request):
-        return User.objects.all()
+    @property
+    def can_read(self):
+        return self.role is not None
 
-class AdminRole(Role):
-    can_add_records = True
+    @property
+    def can_write(self):
+        return self.is_admin or self.clinic_id is not None
 
-    def visible_records(self, request):
-        return User.objects.all()
+    @property
+    def permissions(self):
+        if not self.can_read:
+            return {}
+        permissions = {"dashboard_read": True}
+        for resource in ("owners", "pets", "visits", "medications", "clinics"):
+            can_read = resource != "clinics" or self.can_write
+            can_write = self.is_admin if resource == "clinics" else self.can_write
+            permissions[f"{resource}_read"] = can_read
+            permissions[f"{resource}_create"] = can_write
+            permissions[f"{resource}_edit"] = can_write
+        return permissions
 
-class NoRole(Role):
-    def visible_records(self, request):
-        return User.objects.none()
+    def clinics(self):
+        clinics = Clinic.objects.filter(archived_at__isnull=True)
+        if self.is_admin:
+            return clinics
+        return clinics.filter(pk=self.clinic_id) if self.clinic_id is not None else clinics.none()
 
-ROLES = {
-    'pet owner' : PetOwnerRole(),
-    'medical provider' : MedicalProviderRole(),
-    'admin' : AdminRole(),
-}
+    def owners(self):
+        owners = Owner.objects.filter(archived_at__isnull=True)
+        if self.is_admin:
+            return owners
+        if self.clinic_id is not None:
+            return owners.filter(clinic_id=self.clinic_id)
+        return owners.filter(pk=self.owner_id) if self.owner_id is not None else owners.none()
 
-def get_role(request):
-    if request.user.is_superuser:
-        return ROLES['admin']
-    profile = getattr(request.user, 'profile', None)
-    return ROLES.get(profile.role if profile else '', NoRole())
+    def pets(self):
+        pets = Pet.objects.filter(archived_at__isnull=True)
+        if self.is_admin:
+            return pets
+        if self.clinic_id is not None:
+            return pets.filter(clinic_id=self.clinic_id)
+        if self.owner_id is not None:
+            return pets.filter(ownerships__owner_id=self.owner_id, ownerships__archived_at__isnull=True)
+        return pets.none()
+
+    def visits(self):
+        visits = Visit.objects.filter(archived_at__isnull=True, pet__in=self.pets())
+        return visits.filter(clinic_id=self.clinic_id) if self.clinic_id is not None else visits
+
+    def medications(self):
+        medications = Medication.objects.filter(archived_at__isnull=True, pet__in=self.pets()).filter(
+            Q(visit__isnull=True) | Q(visit__pet_id=F("pet_id"), visit__archived_at__isnull=True),
+        )
+        if self.clinic_id is not None:
+            medications = medications.filter(Q(visit__isnull=True) | Q(visit__clinic_id=self.clinic_id))
+        return medications
+
+
+def get_access(user):
+    if not user.is_authenticated or not user.is_active:
+        return Access()
+    if user.is_superuser:
+        return Access(role=ProfileRole.ADMIN)
+
+    profile = getattr(user, "profile", None)
+    if not profile or not profile.approved_at or profile.approved_at > timezone.now():
+        return Access()
+
+    if profile.role == ProfileRole.ADMIN:
+        return Access(role=profile.role)
+    if profile.role in (ProfileRole.VETERINARIAN, ProfileRole.CLINIC_STAFF):
+        if profile.clinic_id is not None and profile.clinic.archived_at is None:
+            return Access(role=profile.role, clinic_id=profile.clinic_id)
+    if profile.role == ProfileRole.PET_OWNER:
+        owner = getattr(user, "owner_record", None)
+        if owner is not None and owner.archived_at is None:
+            return Access(role=profile.role, owner_id=owner.pk)
+    return Access()

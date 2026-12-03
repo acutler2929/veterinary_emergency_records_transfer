@@ -4,6 +4,9 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.http import HttpResponseRedirect
 from django.test import Client, TestCase
+from django.utils import timezone
+
+from .models import Clinic, Profile
 
 
 class FrontendSessionTests(TestCase):
@@ -20,7 +23,7 @@ class FrontendSessionTests(TestCase):
         return self.client.post("/api/frontend/login/", json.dumps({"login": "testprovider", "password": password}),
                                 content_type="application/json", HTTP_X_CSRFTOKEN=token)
 
-    def test_session_does_not_invent_provider_permissions(self):
+    def test_anonymous_session_has_no_record_permissions(self):
         response = self.client.get("/api/frontend/session/")
         self.assertIsNone(response.json()["user"])
         self.assertEqual(response.json()["permissions"], {})
@@ -36,6 +39,33 @@ class FrontendSessionTests(TestCase):
         response = self.client.post("/api/frontend/logout/", "{}", content_type="application/json", HTTP_X_CSRFTOKEN=token)
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()["user"])
+
+    def test_unapproved_account_can_sign_in_but_has_no_record_permissions(self):
+        self.account.profile.role = Profile.Role.VETERINARIAN
+        self.account.profile.save()
+        response = self.post_login(self.token())
+
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertIsNone(payload["role"])
+        self.assertIsNone(payload["user"]["role"])
+        self.assertEqual(payload["permissions"], {})
+
+    def test_approved_provider_session_has_clinic_permissions(self):
+        profile = self.account.profile
+        profile.role = Profile.Role.VETERINARIAN
+        profile.clinic = Clinic.objects.create(name="Session Clinic")
+        profile.approved_at = timezone.now()
+        profile.save()
+        response = self.post_login(self.token())
+
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload["role"], Profile.Role.VETERINARIAN)
+        self.assertEqual(payload["user"]["role"], Profile.Role.VETERINARIAN)
+        self.assertTrue(payload["permissions"]["pets_create"])
+        self.assertTrue(payload["permissions"]["clinics_read"])
+        self.assertFalse(payload["permissions"]["clinics_edit"])
 
     def test_login_rejects_missing_csrf(self):
         self.assertEqual(self.post_login("").status_code, 403)

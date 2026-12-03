@@ -62,24 +62,49 @@ describe('Django request boundary', () => {
     );
     await expect(authApi.session()).rejects.toMatchObject({ status: 0 });
   });
-  it('loads the dashboard from django', async () => {
-    const data = { patients: [], recent_records: [], upcoming_visits:[], owners: [] };
+  it('loads the authorized dashboard from Django', async () => {
+    const data = { patients: [], recent_records: [], upcoming_visits: [], owners: [] };
     const fetch = vi.fn().mockResolvedValue(response(data));
     vi.stubGlobal('fetch', fetch);
     await expect(recordsApi.dashboard()).resolves.toEqual(data);
     expect(fetch.mock.calls[0][0]).toBe('/api/frontend/dashboard/');
     expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'same-origin' });
-  })
-  it('pending record operations do not issue requests', async () => {
+  });
+  it('pending account and audit operations do not issue requests', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    for (const [name, operation] of Object.entries(recordsApi)) {
-      if (name == 'dashboard') continue;
-      await expect(operation()).rejects.toMatchObject({ pending: true });
+    for (const operation of ['register', 'recover', 'reset', 'audit']) {
+      await expect(recordsApi[operation]()).rejects.toMatchObject({ pending: true });
     }
     expect(fetch).not.toHaveBeenCalled();
-    expect(Object.values(integrated).every((value) => value === false)).toBe(
-      true,
-    );
+    expect(integrated).toMatchObject({ registration: false, recovery: false, reset: false, audit: false });
+  });
+  it('creates, updates and archives records through the Django API', async () => {
+    const fetch = vi.fn(async () => response({ id: 42 }));
+    vi.stubGlobal('fetch', fetch);
+    const updated_at = '2026-12-02T14:00:00Z';
+    await expect(recordsApi.saveOwner({ first_name: 'Test', last_name: 'Owner' })).resolves.toEqual({ id: 42 });
+    await recordsApi.saveMedication({ status: 'inactive', updated_at }, 42);
+    await recordsApi.archiveVisit(42, updated_at);
+    expect(fetch).toHaveBeenNthCalledWith(1, '/api/frontend/owners/', expect.objectContaining({ method: 'POST' }));
+    expect(fetch).toHaveBeenNthCalledWith(2, '/api/frontend/medications/42/', expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ status: 'inactive', updated_at }),
+    }));
+    expect(fetch).toHaveBeenNthCalledWith(3, '/api/frontend/visits/42/', expect.objectContaining({
+      method: 'DELETE', body: JSON.stringify({ updated_at }),
+    }));
+  });
+  it('searches the catalog with encoded query parameters and session cookies', async () => {
+    const results = [{ id: 'signed-example', name: 'Catalog product', clinical_attention: 'NOT_REVIEWED' }];
+    const fetch = vi.fn(async () => response({ results }));
+    vi.stubGlobal('fetch', fetch);
+    const { signal } = new AbortController();
+    await expect(recordsApi.searchMedications('A & B', { signal })).resolves.toEqual(results);
+    expect(fetch).toHaveBeenCalledWith('/api/medications/catalog/?q=A+%26+B', expect.objectContaining({
+      credentials: 'same-origin',
+      signal,
+    }));
+    await recordsApi.searchMedications('Catalog product', { exact: true });
+    expect(fetch.mock.calls[1][0]).toBe('/api/medications/catalog/?q=Catalog+product&exact=1');
   });
 });

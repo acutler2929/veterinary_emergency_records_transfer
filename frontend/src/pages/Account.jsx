@@ -15,11 +15,17 @@ import {
 export function Account() {
   const auth = useAuth();
   const { preview } = useWorkspace();
+  const role = {
+    admin: 'Administrator',
+    veterinarian: 'Veterinarian',
+    clinic_staff: 'Clinic staff',
+    pet_owner: 'Pet owner',
+  }[auth?.user?.role];
   return (
     <>
       <PageHeading
         title="Your account"
-        description="Provider identity and access information."
+        description="Identity and record access information."
       />
       <Card title="Profile">
         <dl className="facts">
@@ -39,16 +45,16 @@ export function Account() {
               </Value>
             </dd>
           </div>
+          <div>
+            <dt>Role</dt>
+            <dd>{preview ? 'Sample provider' : role || 'Awaiting approval'}</dd>
+          </div>
         </dl>
         <Link to="/forgot-password" className="button secondary">
           Password recovery
         </Link>
       </Card>
-      <Notice>
-        Provider approval, clinic membership, and record permissions are pending
-        backend integration. An authenticated account does not establish
-        clinical access.
-      </Notice>
+      {!preview && !role && <Notice>Contact the project administrator to approve your record access.</Notice>}
     </>
   );
 }

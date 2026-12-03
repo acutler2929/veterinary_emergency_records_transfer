@@ -64,6 +64,10 @@ function recordRoutes() {
         element={<RecordForm key="pet-edit" kind="pet" />}
       />
       <Route path="clinics" element={<Directory kind="clinics" />} />
+      <Route
+        path="clinics/new"
+        element={<RecordForm key="clinic-new" kind="clinic" />}
+      />
       <Route path="clinics/:id" element={<ClinicDetail />} />
       <Route
         path="clinics/:id/edit"

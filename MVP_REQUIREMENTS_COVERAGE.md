@@ -1,5 +1,7 @@
 # MVP requirements coverage
 
+This table records the `frontend-jake` handoff before the full-stack integration. For the current `JakesTest` behavior, see [API.md](API.md) and [TESTING_RESULTS.md](TESTING_RESULTS.md).
+
 Based on the updated B2B SRS dated September 28, 2026 and design report dated September 25. The interface and tests exist on `frontend-jake`; most record services are pending. “Frontend completed, backend pending” includes working components, routes, input validation and explicit unavailable-save states, not working persistence.
 
 | Requirement | Status | Implementation and remaining work |

@@ -12,8 +12,8 @@ const relationship = (name, label, source, required = true) =>
     source,
     hint: 'Choices must come from authorized backend records.',
   });
-const notes = (name, label) =>
-  field(name, label, 'textarea', false, { wide: true });
+const notes = (name, label, extra = {}) =>
+  field(name, label, 'textarea', false, { wide: true, ...extra });
 const findingStates = [
   { value: 'unknown', label: 'Not recorded' },
   { value: 'absent', label: 'Confirmed absence' },
@@ -35,6 +35,7 @@ export const formDefinitions = {
     saver: 'saveOwner',
     detailPath: '/owners/',
     fields: [
+      relationship('clinic_id', 'Clinic', 'clinics', false),
       field('first_name', 'First name', 'text', true),
       field('last_name', 'Last name', 'text', true),
       field('email', 'Email', 'email'),
@@ -42,7 +43,7 @@ export const formDefinitions = {
       notes('address', 'Address'),
       field('emergency_contact_name', 'Emergency contact name'),
       field('emergency_contact_phone', 'Emergency contact phone', 'tel'),
-      notes('notes', 'Owner notes'),
+      notes('notes', 'Owner notes', { attachments: true }),
     ],
   },
   pet: {
@@ -61,6 +62,7 @@ export const formDefinitions = {
       }),
       field('breed', 'Breed'),
       field('date_of_birth', 'Date of birth', 'date'),
+      field('is_birth_date_estimated', 'Birth date is estimated', 'checkbox'),
       field('age', 'Age when date of birth is unknown', 'text', false, {
         hint: 'Include the unit, such as 3 years. Exact date is preferred when known.',
       }),
@@ -69,12 +71,14 @@ export const formDefinitions = {
         step: '0.01',
       }),
       relationship('sex', 'Sex', 'sex', false),
+      relationship('reproductive_status', 'Reproductive status', 'reproductive_statuses', false),
       field('color_markings', 'Color / markings'),
+      relationship('microchip_status', 'Microchip status', 'microchip_statuses', false),
       field('microchip_id', 'Microchip ID'),
       field('photo', 'Pet photograph', 'file', false, {
-        hint: 'Choose an optional JPEG, PNG, or WebP for form review only. No image is uploaded or saved; backend integration is pending.',
+        hint: 'Choose an optional JPEG, PNG, or WebP for form review. No image is uploaded or saved.',
       }),
-      notes('notes', 'Medical notes'),
+      notes('notes', 'Medical notes', { attachments: true }),
       ...findings('allergies', 'Allergies'),
       ...findings('chronic_conditions', 'Chronic conditions'),
       ...findings('procedures', 'Recent major procedures'),
@@ -102,6 +106,8 @@ export const formDefinitions = {
       relationship('pet_id', 'Pet', 'pets'),
       relationship('clinic_id', 'Clinic', 'clinics'),
       relationship('clinician_id', 'Clinician', 'clinicians'),
+      relationship('entry_type', 'Entry type', 'entry_types', false),
+      field('reason', 'Visit reason'),
       field('occurred_at', 'Visit date and time', 'datetime-local', true, {
         hint: 'Enter your local time. The API receives an ISO timestamp with UTC offset.',
       }),
@@ -112,7 +118,7 @@ export const formDefinitions = {
       notes('assessment', 'Assessment / diagnosis'),
       notes('treatment', 'Treatment'),
       notes('follow_up', 'Follow-up recommendations'),
-      notes('notes', 'Additional clinical notes'),
+      notes('notes', 'Additional clinical notes', { attachments: true }),
     ],
   },
   medication: {
@@ -124,7 +130,7 @@ export const formDefinitions = {
     fields: [
       relationship('pet_id', 'Pet', 'pets'),
       relationship('visit_id', 'Associated visit', 'visits', false),
-      field('name', 'Medication name', 'text', true),
+      field('name', 'Medication name', 'medication', true),
       field('directions', 'Dosage / directions', 'textarea', true, {
         wide: true,
       }),

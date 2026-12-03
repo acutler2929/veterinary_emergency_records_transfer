@@ -1,16 +1,13 @@
 import { Link } from 'react-router-dom';
 import { useWorkspace } from '../context/WorkspaceContext';
-
-const dogRecordPath =
-  'M7 6c1-3.5 9-3.5 10 0M7 6C6 3.5 4 4 3 6l-1.5 4c-.5 2 2 3 3.5 1.5L7 7M17 6c1-2.5 3-2 4 0l1.5 4c.5 2-2 3-3.5 1.5L17 7M6.5 9v2c0 1.5.5 2.5 1.5 3.5M17.5 9v2c0 1.5-.5 2.5-1.5 3.5M9 8.5h.01M15 8.5h.01M11 11h2l-1 1.5-1-1.5ZM12 12.5v2M8 14.5h6l2 2V22H8v-7.5ZM14 14.5v2h2M10.5 18.5h3M10.5 20h3';
+import AttachmentPicker from './AttachmentPicker';
+import MedicationCombobox from './MedicationCombobox';
 
 const paths = {
   dashboard: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   owners:
     'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
-  pets: dogRecordPath,
   paw: 'M9 8a2 2.75 0 1 0 0-5.5 2 2.75 0 1 0 0 5.5ZM15 8a2 2.75 0 1 0 0-5.5 2 2.75 0 1 0 0 5.5ZM4.5 12a1.75 2.5 0 1 0 0-5 1.75 2.5 0 1 0 0 5ZM19.5 12a1.75 2.5 0 1 0 0-5 1.75 2.5 0 1 0 0 5ZM12 11c-2 0-3 3-5 5-2 2-1 5 1 5 1.5 0 2.5-1 4-1s2.5 1 4 1c2 0 3-3 1-5-2-2-3-5-5-5Z',
-  dogRecord: dogRecordPath,
   visits:
     'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2',
   clinics: 'M4 22V4h16v18M9 22v-6h6v6M9 8h6M12 5v6',
@@ -35,7 +32,7 @@ export function Icon({ name, size = 20 }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={paths[name] || paths.pets} />
+      <path d={paths[name] || paths.paw} />
     </svg>
   );
 }
@@ -48,7 +45,7 @@ export function RecordLink({ to, children, ...props }) {
   );
 }
 export function PageHeading({
-  eyebrow = 'Provider workspace',
+  eyebrow,
   title,
   description,
   children,
@@ -56,7 +53,7 @@ export function PageHeading({
   return (
     <header className="page-heading">
       <div>
-        <p className="eyebrow">{eyebrow}</p>
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
         <h1>{title}</h1>
         {description && <p className="muted">{description}</p>}
       </div>
@@ -92,7 +89,7 @@ export function EmptyState({ title, children }) {
   return (
     <div className="empty-state">
       <span className="empty-icon">
-        <Icon name="pets" size={28} />
+        <Icon name="paw" size={28} />
       </span>
       <h3>{title}</h3>
       <p>{children}</p>
@@ -118,19 +115,23 @@ export function ResourceState({ resource }) {
     </Notice>
   );
 }
-export function Field({ field, value, error, onChange, options = [] }) {
+export function Field({ field, value, error, onChange, options = [], recordedAttention }) {
   const { name, label, type = 'text', required, hint } = field;
-  const props = {
+  // Share the field ID and error info with the medication picker.
+  const inputAttributes = {
     id: name,
     name,
     required,
+    'aria-invalid': Boolean(error),
+    'aria-describedby': `${name}-help${error ? ` ${name}-error` : ''}`,
+  };
+  const props = {
+    ...inputAttributes,
     ...(type === 'checkbox'
       ? { checked: value === true }
       : { value: value ?? '' }),
     onChange: (event) =>
       onChange(name, type === 'checkbox' ? event.target.checked : event.target.value),
-    'aria-invalid': Boolean(error),
-    'aria-describedby': `${name}-help${error ? ` ${name}-error` : ''}`,
   };
   return (
     <div className={`field ${field.wide ? 'wide' : ''} ${type === 'checkbox' ? 'checkbox-field' : ''}`}>
@@ -140,12 +141,17 @@ export function Field({ field, value, error, onChange, options = [] }) {
       </label>
       {type === 'textarea' ? (
         <textarea {...props} rows={4} />
+      ) : type === 'medication' ? (
+        <MedicationCombobox
+          inputAttributes={inputAttributes}
+          value={value ?? ''}
+          recordedAttention={recordedAttention}
+          onSelect={(medicationName, catalogId) => onChange(name, medicationName, catalogId)}
+        />
       ) : type === 'select' ? (
         <select {...props} disabled={field.disabled}>
           <option value="">
-            {field.disabled
-              ? 'Backend choices unavailable'
-              : field.placeholder || 'Select an option'}
+            {field.placeholder || 'Select an option'}
           </option>
           {value &&
             !options.some(
@@ -189,6 +195,7 @@ export function Field({ field, value, error, onChange, options = [] }) {
           {error}
         </p>
       )}
+      {field.attachments && <AttachmentPicker label={label} />}
     </div>
   );
 }

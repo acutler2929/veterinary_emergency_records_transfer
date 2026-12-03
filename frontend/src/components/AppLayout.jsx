@@ -16,6 +16,8 @@ export default function AppLayout({ preview = false }) {
   const location = useLocation();
   const main = useRef(null);
   const prefix = preview ? '/preview' : '';
+  const isOwner = auth?.user?.role === 'pet_owner';
+  const permissions = auth?.permissions || {};
   const navigationKey = preview
     ? 'vert:navigation:preview'
     : auth?.user?.id != null
@@ -36,7 +38,12 @@ export default function AppLayout({ preview = false }) {
   }
   return (
     <WorkspaceContext.Provider
-      value={{ api: preview ? sampleApi : recordsApi, preview, prefix }}
+      value={{
+        api: preview ? sampleApi : recordsApi,
+        preview,
+        prefix,
+        can: (permission) => preview || permissions[permission] === true,
+      }}
     >
       <a href="#main-content" className="skip-link">
         Skip to content
@@ -49,13 +56,14 @@ export default function AppLayout({ preview = false }) {
             key={navigationKey}
             prefix={prefix}
             storageKey={navigationKey}
+            permissions={preview ? {} : permissions}
             onNavigate={() => setMenuOpen(false)}
           />
           <div className="sidebar-bottom">
             <div className="security-note">
               <Icon name="shield" />
               <p>
-                Provider access
+                {isOwner && !preview ? 'Pet owner access' : 'Record access'}
                 <small>Medical records require authorization</small>
               </p>
             </div>
@@ -100,7 +108,7 @@ export default function AppLayout({ preview = false }) {
                 <small>
                   {preview
                     ? 'Read-only demonstration'
-                    : 'Authenticated account'}
+                    : isOwner ? 'Read-only pet records' : 'Authenticated account'}
                 </small>
               </div>
             </div>

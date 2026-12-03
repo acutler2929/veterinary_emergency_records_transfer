@@ -31,14 +31,14 @@ export async function request(path, options = {}) {
   const isJson = response.headers
     .get('content-type')
     ?.includes('application/json');
-  const data = isJson ? await response.json() : null;
+  const data = isJson ? await response.json().catch(() => null) : null;
   if (!response.ok) {
     let message = data?.message || 'The request could not be completed.';
     if (response.status === 401) {
       message = 'Your session has expired. Sign in again.';
       window.dispatchEvent(new Event('vert-session-expired'));
     }
-    if (response.status === 403)
+    if (response.status === 403 && !data?.message)
       message =
         'Access denied or security token expired. Refresh and try again.';
     if (response.status === 404)
@@ -82,54 +82,67 @@ function pending(feature) {
   return Promise.reject(new IntegrationPending(feature));
 }
 
-// BACKEND TODO: Dashboard needs authorized patients, upcoming visits, recent records
-// and owner/pet lookup results. No JSON record endpoints exist on frontend-jake.
-// BACKEND TODO: PetOwners and OwnerDetail need owner CRUD, contact fields, permissions
-// and associated pets by owner ID. Do not reuse the unrelated User HTML CRUD views.
-// BACKEND TODO: PetDetail and PetForm need pet CRUD, owner relationship, photo upload,
-// nullable clinical findings and explicit confirmed-negative states.
-// BACKEND TODO: VeterinaryClinics needs authorized clinic IDs, names, addresses,
-// phone numbers and edit permissions; MedicalProvider is not a clinic directory.
-// BACKEND TODO: Visits and VisitCreate need pet/clinic/clinician IDs, date/time,
-// approved statuses, clinical fields, author and update timestamp plus save responses.
-// BACKEND TODO: MedicationCreate needs pet/optional visit IDs, name, directions,
-// approved statuses and confirmed create/update responses; active model is commented out.
-// BACKEND TODO: Register needs provider enrollment/clinic rules and account responses;
-// Recovery pages need email-reset and single-use token contracts; allauth HTML exists.
-// BACKEND TODO: AuditHistory needs an administrator-only read API with actor,
-// timestamp, action and target. Backend must log every protected read and write.
-// Replace these explicit pending functions only after agreeing and implementing contracts.
+function recordPath(resource, id) {
+  return `/api/frontend/${resource}/${id == null ? '' : `${encodeURIComponent(id)}/`}`;
+}
+
+function save(resource, values, id) {
+  return request(recordPath(resource, id), {
+    method: id == null ? 'POST' : 'PATCH',
+    body: JSON.stringify(values),
+  });
+}
+
+function archive(resource, id, updatedAt) {
+  return request(recordPath(resource, id), {
+    method: 'DELETE',
+    body: JSON.stringify({ updated_at: updatedAt }),
+  });
+}
+
 export const recordsApi = {
   dashboard: () => request('/api/frontend/dashboard/'),
-  owners: () => pending('loading owner profiles'),
-  owner: (_id) => pending('loading this owner'),
-  saveOwner: (_values, _id) => pending('saving owner profiles'),
-  pets: () => pending('loading pet records'),
-  pet: (_id) => pending('loading this pet record'),
-  savePet: (_values, _id) => pending('saving pet information'),
-  clinics: () => pending('loading clinics'),
-  clinic: (_id) => pending('loading this clinic'),
-  saveClinic: (_values, _id) => pending('saving clinic information'),
-  visits: () => pending('loading visits'),
-  visit: (_id) => pending('loading this visit'),
-  saveVisit: (_values, _id) => pending('saving visits'),
-  medication: (_id) => pending('loading this medication'),
-  saveMedication: (_values, _id) => pending('saving medications'),
-  options: () => pending('loading authorized relationships and status choices'),
+  owners: () => request(recordPath('owners')),
+  owner: (id) => request(recordPath('owners', id)),
+  saveOwner: (values, id) => save('owners', values, id),
+  archiveOwner: (id, updatedAt) => archive('owners', id, updatedAt),
+  pets: () => request(recordPath('pets')),
+  pet: (id) => request(recordPath('pets', id)),
+  savePet: (values, id) => save('pets', values, id),
+  archivePet: (id, updatedAt) => archive('pets', id, updatedAt),
+  clinics: () => request(recordPath('clinics')),
+  clinic: (id) => request(recordPath('clinics', id)),
+  saveClinic: (values, id) => save('clinics', values, id),
+  visits: () => request(recordPath('visits')),
+  visit: (id) => request(recordPath('visits', id)),
+  saveVisit: (values, id) => save('visits', values, id),
+  archiveVisit: (id, updatedAt) => archive('visits', id, updatedAt),
+  medications: (petId) => request(recordPath('medications') + (
+    petId == null ? '' : `?${new URLSearchParams({ pet_id: petId })}`
+  )),
+  medication: (id) => request(recordPath('medications', id)),
+  saveMedication: (values, id) => save('medications', values, id),
+  archiveMedication: (id, updatedAt) => archive('medications', id, updatedAt),
+  searchMedications: (query, { signal, exact = false } = {}) => {
+    const params = new URLSearchParams({ q: query });
+    if (exact) params.set('exact', '1');
+    return request(`/api/medications/catalog/?${params}`, { signal })
+      .then(({ results }) => results);
+  },
+  options: () => request('/api/frontend/options/'),
   register: (_values) => pending('provider enrollment'),
   recover: (_values) => pending('requesting a password reset from this form'),
   reset: (_values) => pending('validating and using this reset link'),
   audit: () => pending('reviewing audit history'),
 };
 
-// Every record operation starts unavailable. Backend teammates enable a capability
-// only alongside a real service implementation and server-enforced permission.
+// Live saves still require the account and record permissions returned by Django.
 export const integrated = {
-  owners: false,
-  pets: false,
-  clinics: false,
-  visits: false,
-  medications: false,
+  owners: true,
+  pets: true,
+  clinics: true,
+  visits: true,
+  medications: true,
   registration: false,
   recovery: false,
   reset: false,

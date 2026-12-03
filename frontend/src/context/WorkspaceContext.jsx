@@ -5,6 +5,7 @@ export const WorkspaceContext = createContext({
   api: recordsApi,
   preview: false,
   prefix: '',
+  can: () => false,
 });
 export function useWorkspace() {
   return useContext(WorkspaceContext);

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import useResource from '../hooks/useResource';
 import { lookupText, ownerLabel, petLabel, petOwner } from '../utils/labels';
@@ -14,13 +13,21 @@ import {
   Search,
 } from '../components/ui';
 
+const actions = [
+  ['owners_create', '/owners/new', 'owners', 'Create owner', 'Start with a contact profile'],
+  ['pets_create', '/pets/new', 'paw', 'Create pet', 'Associate a pet with an owner'],
+  ['visits_create', '/visits/new', 'visits', 'Create visit', 'Open a clinical encounter'],
+  ['clinics_read', '/clinics', 'clinics', 'Clinic information', 'Find clinic contact details'],
+];
+
 export default function Dashboard() {
-  const { api, preview } = useWorkspace();
-  const auth = useAuth();
+  const { api, can, preview } = useWorkspace();
   const resource = useResource(api.dashboard);
   const [query, setQuery] = useState('');
   const data = resource.data;
   const patients = data?.patients || [];
+  const quickActions = actions.filter(([permission]) => can(permission));
+  const showOwners = Boolean(query.trim()) || patients.length === 0;
   const matches = patients.filter((pet) =>
     lookupText(pet, petOwner(pet, data?.owners)).includes(
       query.trim().toLowerCase(),
@@ -37,23 +44,20 @@ export default function Dashboard() {
   );
   return (
     <>
-      <PageHeading
-        eyebrow="Care workspace"
-        title={`Welcome, ${preview ? 'sample provider' : auth?.user?.name || 'provider'}`}
-        description="Find a patient. Review the history. Keep care moving."
-      >
-        <RecordLink className="button" to="/visits/new">
-          <Icon name="plus" />
-          Create visit
-        </RecordLink>
+      <PageHeading title="Dashboard" description="Welcome to VERT">
+        {can('visits_create') && (
+          <RecordLink className="button" to="/visits/new">
+            <Icon name="plus" />
+            Create visit
+          </RecordLink>
+        )}
       </PageHeading>
       <section className="dashboard-banner">
         <div>
-          <p className="eyebrow">EVERY PATIENT. A CLEARER PICTURE.</p>
           <h2>
-            Your next visit starts
+            Patients of all species
             <br />
-            with the record.
+            and all sizes.
           </h2>
           <p>
             Find owner profiles and critical medical information
@@ -62,7 +66,7 @@ export default function Dashboard() {
         </div>
         <div className="banner-art" aria-hidden="true">
           <span>
-            <Icon name="dogRecord" size={64} />
+            <Icon name="paw" size={64} />
           </span>
           <i className="art-cross">+</i>
         </div>
@@ -70,7 +74,7 @@ export default function Dashboard() {
       <ResourceState resource={resource} />
       <div className="stat-grid">
         {[
-          ['Current patients', patients.length, 'pets'],
+          ['Current patients', patients.length, 'paw'],
           ['Upcoming visits', data?.upcoming_visits?.length, 'visits'],
           ['Recent records', data?.recent_records?.length, 'owners'],
         ].map(([label, count, icon]) => (
@@ -86,7 +90,7 @@ export default function Dashboard() {
                   ? preview
                     ? 'Sample data'
                     : 'Authorized records'
-                  : 'Awaiting backend data'}
+                  : resource.error ? 'Records unavailable' : 'Loading records'}
               </small>
             </div>
           </div>
@@ -107,13 +111,9 @@ export default function Dashboard() {
               onChange={setQuery}
               label="Search loaded pets, owners, phone numbers, or microchip IDs"
             />
-            {!data ? (
-              <EmptyState title="Your patients will appear here">
-                Record lookup is awaiting the authorized Django API.
-              </EmptyState>
-            ) : matches.length === 0 && owners.length === 0 ? (
+            {!data ? null : matches.length === 0 && (!showOwners || owners.length === 0) ? (
               <EmptyState title="No matching profiles">
-                Try another name, or create an owner profile.
+                {query.trim() ? 'Try a different name or search term.' : 'No authorized profiles are available.'}
               </EmptyState>
             ) : (
               <div className="record-list">
@@ -124,18 +124,18 @@ export default function Dashboard() {
                     className="patient-row"
                   >
                     <span className="patient-avatar">
-                      <Icon name="pets" size={23} />
+                      <Icon name="paw" size={23} />
                     </span>
                     <div>
                       <strong>{petLabel(pet, petOwner(pet, data?.owners))}</strong>
                       <p>
-                        {pet.species} · {pet.breed || 'Breed not recorded'}
+                        {pet.species_label || pet.species} · {pet.breed || 'Breed not recorded'}
                       </p>
                     </div>
                     <Icon name="arrow" size={16} />
                   </RecordLink>
                 ))}
-                {query &&
+                {showOwners &&
                   owners.map((owner) => (
                     <RecordLink
                       key={owner.id}
@@ -145,39 +145,42 @@ export default function Dashboard() {
                       <Icon name="owners" />
                       <div>
                         <strong>{ownerLabel(owner)}</strong>
-                        <p>
-                          Owner profile · {owner.email || 'Email not recorded'}
-                        </p>
+                        <p>Owner profile</p>
                       </div>
                       <Icon name="arrow" size={16} />
                     </RecordLink>
                   ))}
               </div>
             )}
-            <p className="table-note">
-              Search covers loaded authorized records. Server search and
-              pagination are pending.
-            </p>
           </Card>
           <Card title="Recent patient records">
             {data?.recent_records?.length ? (
               <div className="record-list">
-                {data.recent_records.map((pet) => (
-                  <RecordLink
-                    to={`/pets/${pet.id}`}
-                    key={pet.id}
-                    className="list-row"
-                  >
-                    <strong>{petLabel(pet, petOwner(pet, data?.owners))}</strong>
-                    <span>
-                      Review record <Icon name="arrow" size={16} />
-                    </span>
-                  </RecordLink>
-                ))}
+                {data.recent_records.map((pet) => {
+                  const activity = pet.latest_clinical_activity;
+                  const path = activity?.type === 'visit' ? 'visits'
+                    : activity?.type === 'medication' ? 'medications' : 'pets';
+                  return (
+                    <RecordLink
+                      to={`/${path}/${path === 'pets' ? pet.id : activity.id}`}
+                      key={pet.id}
+                      className="list-row"
+                    >
+                      <div>
+                        <strong>{petLabel(pet, petOwner(pet, data?.owners))}</strong>
+                        {activity?.name && <small>{activity.name}</small>}
+                      </div>
+                      <span>
+                        {activity?.date ? <DateValue value={activity.date} /> : 'Review record'}{' '}
+                        <Icon name="arrow" size={16} />
+                      </span>
+                    </RecordLink>
+                  );
+                })}
               </div>
-            ) : (
+            ) : data && (
               <EmptyState title="No recent records available">
-                Recent activity will appear when the backend supplies it.
+                Recent patient or clinical changes will appear here.
               </EmptyState>
             )}
           </Card>
@@ -198,7 +201,7 @@ export default function Dashboard() {
                   className="visit-card"
                   key={visit.id}
                 >
-                  <span className="badge">{visit.status}</span>
+                  <span className="badge">{visit.status_label || visit.status}</span>
                   <h3>{visit.pet_name}</h3>
                   <p>
                     <DateValue value={visit.occurred_at} />
@@ -206,40 +209,15 @@ export default function Dashboard() {
                   <small>{visit.clinician_name}</small>
                 </RecordLink>
               ))
-            ) : (
+            ) : data && (
               <EmptyState title="No upcoming visits available">
-                Upcoming visit data is not loaded.
+                No future visits are scheduled.
               </EmptyState>
             )}
           </Card>
-          <Card title="Quick actions">
+          {quickActions.length > 0 && <Card title="Quick actions">
             <div className="quick-actions">
-              {[
-                [
-                  '/owners/new',
-                  'owners',
-                  'Create owner',
-                  'Start with a contact profile',
-                ],
-                [
-                  '/pets/new',
-                  'pets',
-                  'Create pet',
-                  'Associate a pet with an owner',
-                ],
-                [
-                  '/visits/new',
-                  'visits',
-                  'Create visit',
-                  'Open a clinical encounter',
-                ],
-                [
-                  '/clinics',
-                  'clinics',
-                  'Clinic information',
-                  'Find clinic contact details',
-                ],
-              ].map(([to, icon, title, text]) => (
+              {quickActions.map(([, to, icon, title, text]) => (
                 <RecordLink to={to} key={to}>
                   <Icon name={icon} />
                   <div>
@@ -250,7 +228,7 @@ export default function Dashboard() {
                 </RecordLink>
               ))}
             </div>
-          </Card>
+          </Card>}
         </div>
       </div>
     </>

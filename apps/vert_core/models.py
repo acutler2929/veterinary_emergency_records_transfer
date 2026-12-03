@@ -1,9 +1,9 @@
+from datetime import date
+
 from django.conf import settings
-from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Lower
-from datetime import date, timedelta
 
 E164 = r"^\+[1-9][0-9]{7,14}$"
 
@@ -25,7 +25,9 @@ class Archivable(models.Model):
         abstract = True
 
 class User(models.Model):
-    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    """Legacy placeholder record, retained for data review."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     user_name = models.CharField(max_length=100, default="No Name")
     first_name = models.CharField(max_length=100, blank=True)   # TODO: implement into views and templates
     last_name = models.CharField(max_length=100, blank=True)    # TODO: implement into views and templates
@@ -38,7 +40,9 @@ class User(models.Model):
     def __str__(self):
         return self.user.username if self.user else "No User"
 
-class PetOwner(models.Model):                                   # TODO: implement into views and templates
+class PetOwner(models.Model):
+    """Legacy contact information, retained for data review."""
+
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     home_address = models.TextField(blank=True)
     emergency_contact_name = models.CharField(max_length=150, blank=True)
@@ -46,10 +50,23 @@ class PetOwner(models.Model):                                   # TODO: implemen
 
     @property
     def full_name(self) -> str:
-        return f"{self.first_name} {self.last_name}".strip()
+        return self.user.get_full_name() if self.user_id else ""
 
     def __str__(self) -> str:
         return self.full_name or "Owner"
+
+class MedicalProvider(models.Model):
+    """Legacy provider details, retained while clinics verify memberships."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    medical_role = models.CharField(max_length=100, blank=True)
+    veterinarian_name = models.CharField(max_length=150, blank=True)
+    clinic_name = models.CharField(max_length=150, blank=True)
+    clinic_address = models.TextField(blank=True)
+
+    def __str__(self):
+        return self.clinic_name or self.veterinarian_name or "Medical Provider"
+
 
 class Clinic(Audited, Archivable):
     name = models.CharField(max_length=150)
@@ -93,12 +110,13 @@ class Profile(Audited):
         return f"{self.user} ({self.get_role_display() or 'no role'})"
 
 class Owner(Audited, Archivable):
-    # A person the clinics keep a record for
+    # Records without a verified clinic are visible only to administrators and their linked owner.
+    clinic = models.ForeignKey(Clinic, null=True, blank=True, on_delete=models.PROTECT, related_name="owners")
     user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="owner_record")
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
-    phone = models.CharField(max_length=20)
-    email = models.CharField(max_length=254, blank=True, default="", db_default="")
+    phone = models.CharField(max_length=20, blank=True, default="", db_default="")
+    email = models.EmailField(max_length=254, blank=True, default="", db_default="")
     address = models.TextField(blank=True, default="", db_default="")
     emergency_contact_name = models.CharField(max_length=150, blank=True, default="", db_default="")
     emergency_contact_phone = models.CharField(max_length=20, blank=True, default="", db_default="")
@@ -109,7 +127,7 @@ class Owner(Audited, Archivable):
         constraints = [
             models.CheckConstraint(condition=Q(first_name__regex=r"\S"), name="ck_owner_first_name_not_blank"),
             models.CheckConstraint(condition=Q(last_name__regex=r"\S"), name="ck_owner_last_name_not_blank"),
-            models.CheckConstraint(condition=Q(phone__regex=E164), name="ck_owner_phone_e164"),
+            models.CheckConstraint(condition=Q(phone="") | Q(phone__regex=E164), name="ck_owner_phone_e164"),
             models.CheckConstraint(condition=Q(email=Lower("email")), name="ck_owner_email_lower"),
             models.CheckConstraint(condition=Q(emergency_contact_phone="") | Q(emergency_contact_phone__regex=E164), name="ck_owner_emergency_phone_e164"),
         ]
@@ -155,12 +173,15 @@ class Pet(Audited, Archivable):
     Reproductive = ReproductiveStatus
     Microchip = MicrochipStatus
     State = HealthState
+    clinic = models.ForeignKey(Clinic, null=True, blank=True, on_delete=models.PROTECT, related_name="pets")
     name = models.CharField(max_length=100)
     species = models.CharField(max_length=20, choices=PetSpecies.choices)
     breed = models.CharField(max_length=100, blank=True, default="", db_default="")
     sex = models.CharField(max_length=10, choices=PetSex.choices, default="unknown", db_default="unknown")
     reproductive_status = models.CharField(max_length=10, choices=ReproductiveStatus.choices, default="unknown", db_default="unknown")
-    date_of_birth = models.DateField()
+    date_of_birth = models.DateField(null=True, blank=True)
+    age = models.CharField(max_length=100, blank=True, default="", db_default="")
+    adopted = models.BooleanField(null=True, blank=True)
     is_birth_date_estimated = models.BooleanField(default=False, db_default=False)
     weight_lbs = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     color_markings = models.CharField(max_length=150, blank=True, default="", db_default="")
@@ -171,6 +192,7 @@ class Pet(Audited, Archivable):
     allergies_state = models.CharField(max_length=10, choices=HealthState.choices, default="unknown", db_default="unknown")
     chronic_conditions_state = models.CharField(max_length=10, choices=HealthState.choices, default="unknown", db_default="unknown")
     procedures_state = models.CharField(max_length=10, choices=HealthState.choices, default="unknown", db_default="unknown")
+    procedures = models.TextField(blank=True, default="", db_default="")
 
     class Meta:
         db_table = "vert_core_pet"
@@ -184,7 +206,7 @@ class Pet(Audited, Archivable):
             models.CheckConstraint(condition=Q(microchip_id__isnull=True) | Q(microchip_id__regex=r"^[0-9A-Z]{9,15}$"), name="ck_pet_microchip_id_format"),
             models.UniqueConstraint(fields=["microchip_id"], name="uq_pet_microchip_id"),
             models.CheckConstraint(condition=Q(weight_lbs__isnull=True) | Q(weight_lbs__gt=0, weight_lbs__lt=1000), name="ck_pet_weight_range"),
-            models.CheckConstraint(condition=Q(date_of_birth__gte=date(1900, 1, 1)), name="ck_pet_birth_date_floor"),
+            models.CheckConstraint(condition=Q(date_of_birth__isnull=True) | Q(date_of_birth__gte=date(1900, 1, 1)), name="ck_pet_birth_date_floor"),
             models.CheckConstraint(condition=Q(allergies_state__in=HealthState.values), name="ck_pet_allergies_state"),
             models.CheckConstraint(condition=Q(chronic_conditions_state__in=HealthState.values), name="ck_pet_chronic_conditions_state"),
             models.CheckConstraint(condition=Q(procedures_state__in=HealthState.values), name="ck_pet_procedures_state"),
@@ -193,15 +215,21 @@ class Pet(Audited, Archivable):
     def __str__(self) -> str:
         return self.name
 
-class PetOwnership(Audited):
-    # One row per pet-owner pair 
+class PetOwnership(Audited, Archivable):
+    # One row per pet-owner pair
     pet = models.ForeignKey(Pet, on_delete=models.PROTECT, related_name="ownerships", db_index=False)  # uq_pet_ownership_pet_owner already starts with pet_id
     owner = models.ForeignKey(Owner, on_delete=models.PROTECT, related_name="ownerships")
     is_primary = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         db_table = "vert_core_pet_ownership"
-        constraints = [models.UniqueConstraint(fields=["pet", "owner"], name="uq_pet_ownership_pet_owner"),]
+        constraints = [
+            models.UniqueConstraint(fields=["pet", "owner"], name="uq_pet_ownership_pet_owner"),
+            models.UniqueConstraint(
+                fields=["pet"], condition=Q(is_primary=True, archived_at__isnull=True),
+                name="uq_pet_active_primary_owner",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.owner} - {self.pet}{' (primary)' if self.is_primary else ''}"
@@ -226,6 +254,13 @@ class VisitStatus(models.TextChoices):
 class MedicationStatus(models.TextChoices):
     ACTIVE = "active", "Active"
     INACTIVE = "inactive", "Inactive"
+
+class ClinicalAttention(models.TextChoices):
+    HIGH_ATTENTION = "HIGH_ATTENTION", "High clinical attention"
+    ADDITIONAL_REVIEW = "ADDITIONAL_REVIEW", "Additional review"
+    ROUTINE = "ROUTINE", "Routine"
+    NOT_REVIEWED = "NOT_REVIEWED", "Not reviewed"
+
 
 class HealthEntry(Audited, Archivable):
     # One allergy or chronic condition
@@ -284,6 +319,7 @@ class Visit(Audited, Archivable):
 
 class Medication(Audited, Archivable):
     Status = MedicationStatus
+    ClinicalAttention = ClinicalAttention
     pet = models.ForeignKey(Pet, on_delete=models.PROTECT, related_name="medications")
     visit = models.ForeignKey(Visit, null=True, blank=True, on_delete=models.PROTECT, related_name="medications")
     name = models.CharField(max_length=150)
@@ -291,11 +327,20 @@ class Medication(Audited, Archivable):
     status = models.CharField(max_length=20, choices=MedicationStatus.choices, default="active", db_default="active")
     started_on = models.DateField(null=True, blank=True)
     ended_on = models.DateField(null=True, blank=True)
+    catalog_source = models.CharField(max_length=32, blank=True, default="", db_default="")
+    catalog_reference = models.CharField(max_length=255, blank=True, default="", db_default="")
+    active_ingredient = models.CharField(max_length=255, blank=True, default="", db_default="")
+    fda_application_number = models.CharField(max_length=50, blank=True, default="", db_default="")
+    clinical_attention = models.CharField(
+        max_length=30, choices=ClinicalAttention.choices,
+        default=ClinicalAttention.NOT_REVIEWED, db_default=ClinicalAttention.NOT_REVIEWED,
+    )
 
     class Meta:
         db_table = "vert_core_medication"
         constraints = [
             models.CheckConstraint(condition=Q(status__in=MedicationStatus.values), name="ck_medication_status"),
+            models.CheckConstraint(condition=Q(clinical_attention__in=ClinicalAttention.values), name="ck_medication_attention"),
             models.CheckConstraint(condition=Q(name__regex=r"\S"), name="ck_medication_name_not_blank"),
             models.CheckConstraint(condition=Q(directions__regex=r"\S"), name="ck_medication_directions_not_blank"),
             models.CheckConstraint(condition=Q(started_on__isnull=True) | Q(ended_on__isnull=True) | Q(ended_on__gte=F("started_on")), name="ck_medication_dates_order"),
@@ -303,153 +348,3 @@ class Medication(Audited, Archivable):
 
     def __str__(self) -> str:
         return self.name
-
-# class Pet(models.Model):
-#     class Species(models.TextChoices):
-#         DOG = "dog", "Dog"
-#         CAT = "cat", "Cat"
-#         BIRD = "bird", "Bird"
-#         RABBIT = "rabbit", "Rabbit"
-#         REPTILE = "reptile", "Reptile"
-#         OTHER = "other", "Other"
-
-#     class Sex(models.TextChoices):
-#         MALE = "male", "Male"
-#         FEMALE = "female", "Female"
-#         UNKNOWN = "unknown", "Unknown"
-
-#     owner = models.ForeignKey(Owner, on_delete=models.CASCADE, related_name="pets")
-#     name = models.CharField(max_length=100)
-#     species = models.CharField(max_length=20, choices=Species.choices)
-#     breed = models.CharField(max_length=100, blank=True)
-#     sex = models.CharField(max_length=20, choices=Sex.choices, default=Sex.UNKNOWN)
-#     date_of_birth = models.DateField(blank=True, null=True)
-#     weight_lbs = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
-#     color_markings = models.CharField(max_length=150, blank=True)
-#     microchip_id = models.CharField(max_length=100, blank=True)
-#     allergies = models.TextField(blank=True)
-#     chronic_conditions = models.TextField(blank=True)
-#     diet_notes = models.TextField(blank=True)
-#     spayed_neutered = models.BooleanField(default=False)
-#     insurance_provider = models.CharField(max_length=100, blank=True)
-#     insurance_member_id = models.CharField(max_length=100, blank=True)
-#     created_at = models.DateTimeField(auto_now_add=True)
-#     updated_at = models.DateTimeField(auto_now=True)
-
-#     class Meta:
-#         ordering = ["name"]
-
-#     def __str__(self) -> str:
-#         return self.name
-
-#     @property
-#     def age_display(self) -> str:
-#         if not self.date_of_birth:
-#             return "Not recorded"
-#         today = date.today()
-#         years = today.year - self.date_of_birth.year
-#         if (today.month, today.day) < (self.date_of_birth.month, self.date_of_birth.day):
-#             years -= 1
-#         if years >= 2:
-#             return f"{years} years"
-#         if years == 1:
-#             return "1 year"
-#         months = (today.year - self.date_of_birth.year) * 12 + (today.month - self.date_of_birth.month)
-#         if today.day < self.date_of_birth.day:
-#             months -= 1
-#         if months > 1:
-#             return f"{months} months"
-#         if months == 1:
-#             return "1 month"
-#         return "Under 1 month"
-
-#     @property
-#     def next_vaccine_due(self):
-#         return self.vaccines.exclude(next_due__isnull=True).order_by("next_due").first()
-
-#     @property
-#     def active_medication_count(self) -> int:
-#         return sum(1 for medication in self.medications.all() if medication.is_current)
-
-
-# class Visit(models.Model):
-#     class VisitType(models.TextChoices):
-#         WELLNESS = "wellness", "Wellness"
-#         EMERGENCY = "emergency", "Emergency"
-#         SURGERY = "surgery", "Surgery"
-#         FOLLOW_UP = "follow_up", "Follow-up"
-#         DENTAL = "dental", "Dental"
-#         OTHER = "other", "Other"
-
-#     pet = models.ForeignKey(Pet, on_delete=models.CASCADE, related_name="visits")
-#     visited_on = models.DateField()
-#     visit_type = models.CharField(max_length=25, choices=VisitType.choices, default=VisitType.WELLNESS)
-#     clinic_name = models.CharField(max_length=150, blank=True)
-#     veterinarian = models.CharField(max_length=100, blank=True)
-#     reason_for_visit = models.TextField(blank=True)
-#     assessment = models.TextField(blank=True)
-#     treatment_plan = models.TextField(blank=True)
-#     follow_up_date = models.DateField(blank=True, null=True)
-
-#     class Meta:
-#         ordering = ["-visited_on", "-id"]
-
-#     def __str__(self) -> str:
-#         return f"{self.pet.name} visit on {self.visited_on:%b %d, %Y}"
-
-
-# class Vaccine(models.Model):
-#     pet = models.ForeignKey(Pet, on_delete=models.CASCADE, related_name="vaccines")
-#     name = models.CharField(max_length=120)
-#     date_administered = models.DateField(blank=True, null=True)
-#     next_due = models.DateField(blank=True, null=True)
-#     provider = models.CharField(max_length=100, blank=True)
-#     lot_number = models.CharField(max_length=80, blank=True)
-#     notes = models.TextField(blank=True)
-
-#     class Meta:
-#         ordering = ["next_due", "name"]
-
-#     def __str__(self) -> str:
-#         return f"{self.name} for {self.pet.name}"
-
-#     @property
-#     def due_status(self) -> str:
-#         if not self.next_due:
-#             return "No due date"
-#         today = date.today()
-#         if self.next_due < today:
-#             return "Overdue"
-#         if self.next_due <= today + timedelta(days=30):
-#             return "Due soon"
-#         return "Up to date"
-
-
-# class Medication(models.Model):
-#     pet = models.ForeignKey(Pet, on_delete=models.CASCADE, related_name="medications")
-#     name = models.CharField(max_length=120)
-#     dosage = models.CharField(max_length=120, blank=True)
-#     frequency = models.CharField(max_length=120, blank=True)
-#     start_date = models.DateField(blank=True, null=True)
-#     end_date = models.DateField(blank=True, null=True)
-#     prescribing_vet = models.CharField(max_length=100, blank=True)
-#     instructions = models.TextField(blank=True)
-#     active = models.BooleanField(default=True)
-
-#     class Meta:
-#         ordering = ["name"]
-
-#     def __str__(self) -> str:
-#         return f"{self.name} for {self.pet.name}"
-
-#     @property
-#     def is_current(self) -> bool:
-#         if not self.active:
-#             return False
-#         if self.end_date and self.end_date < date.today():
-#             return False
-#         return True
-
-#     @property
-#     def status_label(self) -> str:
-#         return "Active" if self.is_current else "Completed"

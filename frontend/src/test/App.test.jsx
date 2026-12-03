@@ -1,10 +1,12 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { AuthContext } from '../context/AuthContext';
 import { recordsApi } from '../services/api';
+
+afterEach(() => vi.restoreAllMocks());
 
 function renderApp(path, auth = {}) {
   const value = {
@@ -63,14 +65,66 @@ describe('provider navigation and integration states', () => {
     expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
     expect(localStorage.length).toBe(0);
   });
-  it('shows pending dashboard without fake counts', async () => {
+  it('shows dashboard failures without fake counts and retries the live data request', async () => {
+    const user = userEvent.setup();
+    const dashboard = vi.spyOn(recordsApi, 'dashboard')
+      .mockRejectedValueOnce(new Error('Temporary connection failure'))
+      .mockResolvedValueOnce({ patients: [{ id: 12, name: 'Pepper' }], recent_records: [], upcoming_visits: [] });
     renderApp('/');
-    expect(
-      await screen.findByText(
-        /Backend integration pending — loading the dashboard/,
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Temporary connection failure')).toBeInTheDocument();
     expect(screen.getAllByText('—')).toHaveLength(3);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('link', { name: /Pepper/ })).toHaveAttribute('href', '/pets/12');
+    expect(dashboard).toHaveBeenCalledTimes(2);
+  });
+  it('links recent authorized clinical activity to its record', async () => {
+    vi.spyOn(recordsApi, 'dashboard').mockResolvedValue({
+      patients: [{ id: 12, name: 'Pepper' }],
+      recent_records: [{
+        id: 12, name: 'Pepper',
+        latest_clinical_activity: { type: 'visit', id: 55, name: 'Annual exam', date: '2026-12-02' },
+      }],
+    });
+    renderApp('/');
+    const activity = (await screen.findByText('Annual exam')).closest('a');
+    expect(activity).toHaveTextContent('Pepper');
+    expect(activity).toHaveAttribute('href', '/visits/55');
+  });
+  it('keeps pet owner history readable and hides provider and archive actions', async () => {
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({
+      id: 42, name: 'Pepper', permissions: { update: false, archive: false },
+      visits: [{ id: 8, status_label: 'Completed', reason: 'Annual exam', occurred_at: '2026-12-02' }],
+      medications: [{ id: 9, name: 'Recorded medicine', active: true }],
+    });
+    renderApp('/pets/42', {
+      user: { id: 4, name: 'Pet owner', role: 'pet_owner' },
+      permissions: { owners_read: true, pets_read: true, visits_read: true, clinics_read: false },
+    });
+    expect(await screen.findByRole('link', { name: /Annual exam/ })).toHaveAttribute('href', '/visits/8');
+    expect(screen.queryByRole('link', { name: 'Veterinary Clinics' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Edit pet|Create visit|Add medication/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Archive pet' })).not.toBeInTheDocument();
+  });
+  it('requires archive confirmation, displays a failure, and refreshes the directory on success', async () => {
+    const user = userEvent.setup();
+    const version = '2026-12-02T12:00:00.000001+00:00';
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({
+      id: 42, name: 'Pepper', updated_at: version, permissions: { update: true, archive: true },
+    });
+    const pets = vi.spyOn(recordsApi, 'pets').mockResolvedValue([]);
+    const archive = vi.spyOn(recordsApi, 'archivePet')
+      .mockRejectedValueOnce(new Error('Archive temporarily unavailable'))
+      .mockResolvedValueOnce({ id: 42, archived_at: '2026-12-02T13:30:00Z' });
+    renderApp('/pets/42');
+    await user.click(await screen.findByRole('button', { name: 'Archive pet' }));
+    expect(archive).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirm archive' }));
+    expect(await screen.findByText('Archive temporarily unavailable')).toBeInTheDocument();
+    expect(archive).toHaveBeenCalledWith(42, version);
+    await user.click(screen.getByRole('button', { name: 'Confirm archive' }));
+    expect(await screen.findByText('The pet was archived.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'No pet records available' })).toBeInTheDocument();
+    expect(pets).toHaveBeenCalledTimes(1);
   });
   it('keeps form input on failure and disables unsaved backend actions', async () => {
     const user = userEvent.setup();

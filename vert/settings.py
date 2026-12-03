@@ -2,14 +2,14 @@
 Django settings for vert project.
 """
 
-from pathlib import Path
 import os
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+from .settings_base import *  # noqa: F403
+from .settings_base import BASE_DIR
 
 load_dotenv(BASE_DIR / ".env")
 
@@ -46,52 +46,6 @@ SECURE_HSTS_PRELOAD = _bool_env("HSTS_PRELOAD")
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https") if _bool_env("BEHIND_HTTPS_PROXY") else None
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") if origin.strip()]
 
-INSTALLED_APPS = [
-    "django.contrib.admin",
-    "django.contrib.auth",
-    "django.contrib.contenttypes",
-    "django.contrib.sessions",
-    "django.contrib.messages",
-    "django.contrib.staticfiles",
-    "django.contrib.sites",
-    "apps.vert_core",
-    "allauth",
-    "allauth.account",
-]
-
-MIDDLEWARE = [
-    "django.middleware.security.SecurityMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
-    "django.middleware.common.CommonMiddleware",
-    "django.middleware.csrf.CsrfViewMiddleware",
-    "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "django.contrib.messages.middleware.MessageMiddleware",
-    "allauth.account.middleware.AccountMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-]
-
-ROOT_URLCONF = "vert.urls"
-
-TEMPLATES = [
-    {
-        "BACKEND": "django.template.backends.django.DjangoTemplates",
-        # telling Django where to look for react index.html file. This is the directory where Vite will output the compiled frontend assets
-        "DIRS": [BASE_DIR / "apps/vert_core/dist"],
-        "DIRS": [os.path.join(BASE_DIR, "templates")],
-        "APP_DIRS": True,
-        "OPTIONS": {
-            "context_processors": [
-                "django.template.context_processors.request",
-                "django.contrib.auth.context_processors.auth",
-                "django.contrib.messages.context_processors.messages",
-            ],
-        },
-    },
-]
-
-WSGI_APPLICATION = "vert.wsgi.application"
-ASGI_APPLICATION = "vert.asgi.application"
-
 _DB_HOST = os.environ.get("DB_HOST") or "localhost"
 DATABASES = {
     "default": {
@@ -107,41 +61,4 @@ DATABASES = {
     }
 }
 
-AUTH_PASSWORD_VALIDATORS = [
-    {
-        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
-    },
-    {
-        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
-    },
-    {
-        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
-    },
-    {
-        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
-    },
-]
-
-LANGUAGE_CODE = "en-us"
-TIME_ZONE = "America/New_York"
-USE_I18N = True
-USE_TZ = True
-
-STATIC_URL = "/static/"
-STATICFILES_DIRS = [BASE_DIR / "apps/vert_core/dist"]   # This is the directory where Vite will output the compiled frontend assets
-STATIC_ROOT = BASE_DIR / "staticfiles"  # This is the directory where Django will collect static files (production only)
-
-DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-
-# Backend class for authentication using django-allauth
-AUTHENTICATION_BACKENDS = [
-    "allauth.account.auth_backends.AuthenticationBackend",
-    ]
-
-SITE_ID = 1
-
-ACCOUNT_EMAIL_VERIFICATION = "none"
-
-LOGIN_URL = "/accounts/login/"
-
-LOGIN_REDIRECT_URL = "/"
+OPENFDA_API_KEY = os.environ.get("OPENFDA_API_KEY", "")

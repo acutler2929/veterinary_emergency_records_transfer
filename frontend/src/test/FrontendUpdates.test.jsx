@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { AuthContext } from '../context/AuthContext';
 import { initialValues, editValues } from '../forms/RecordForm';
@@ -9,6 +9,8 @@ import { formDefinitions } from '../forms/fields';
 import { integrated, recordsApi } from '../services/api';
 import { normalizeValues, validate } from '../utils/validation';
 import { lookupText, ownerLabel, petLabel, petOwner } from '../utils/labels';
+
+afterEach(() => vi.restoreAllMocks());
 
 function TestApp({ path = '/', user = { id: 1, name: 'Provider' }, permissions = {} }) {
   return (
@@ -19,11 +21,22 @@ function TestApp({ path = '/', user = { id: 1, name: 'Provider' }, permissions =
     </MemoryRouter>
   );
 }
-const defaultOrder = ['Dashboard', 'Pet owners', 'Pet records', 'Visits', 'Veterinary clinics'];
+const defaultOrder = ['Dashboard', 'Pet Owners', 'Pet Records', 'Visits', 'Veterinary Clinics'];
 const previewKey = 'vert:navigation:preview';
 function menuLabels() {
   return within(screen.getByRole('navigation', { name: 'Main navigation' }))
     .getAllByRole('link').map((link) => link.textContent);
+}
+
+function dragMenuItem(label, targetLabel) {
+  const nav = within(screen.getByRole('navigation', { name: 'Main navigation' }));
+  const handle = nav.getByRole('button', { name: `Drag ${label} to reorder` });
+  const target = nav.getByRole('link', { name: targetLabel, exact: true }).closest('.nav-item');
+  const dataTransfer = { setData: vi.fn() };
+  fireEvent.dragStart(handle, { dataTransfer });
+  fireEvent.dragOver(target, { dataTransfer });
+  fireEvent.drop(target, { dataTransfer });
+  fireEvent.dragEnd(handle, { dataTransfer });
 }
 
 describe('shared branding and identification', () => {
@@ -39,6 +52,9 @@ describe('shared branding and identification', () => {
     view.unmount();
     render(<TestApp path="/preview/" user={null} />);
     expect(screen.getByRole('link', { name: brandName })).toHaveAttribute('href', '/preview/');
+    expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeInTheDocument();
+    expect(screen.getByText('Welcome to VERT', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText('Care workspace')).not.toBeInTheDocument();
     await screen.findAllByText('Morgan, Mochi, 555-0104');
   });
 
@@ -103,7 +119,7 @@ describe('shared branding and identification', () => {
 
 describe('dog adoption and photograph handling', () => {
   const fields = formDefinitions.pet.fields;
-  it('keeps checkbox initialization, edits, validation, and payloads boolean', () => {
+  it('keeps recorded adoption boolean and preserves unknown values on edit', () => {
     expect(initialValues(formDefinitions.pet, new URLSearchParams()).adopted).toBe(false);
     for (const species of ['Dog', 'dog', 'DOG', ' dOg ']) {
       for (const adopted of [true, false]) {
@@ -113,8 +129,8 @@ describe('dog adoption and photograph handling', () => {
         expect(normalizeValues(values, fields).adopted).toBe(adopted);
       }
     }
-    expect(editValues({ species: 'dog' }, fields).adopted).toBe(false);
-    expect(editValues({ species: 'dog', adopted: 'false' }, fields).adopted).toBe(false);
+    expect(editValues({ species: 'dog' }, fields).adopted).toBeNull();
+    expect(editValues({ species: 'dog', adopted: null }, fields).adopted).toBeNull();
     expect(editValues({ species: 'Cat', adopted: true }, fields).adopted).toBe(false);
     expect(normalizeValues({ species: 'Cat', adopted: true }, fields).adopted).toBe(false);
     expect(normalizeValues({ species: 'Dog', adopted: false }, fields).adopted).toBe(false);
@@ -131,12 +147,12 @@ describe('dog adoption and photograph handling', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Adopted' }));
     expect(screen.getByRole('checkbox', { name: 'Adopted' })).toBeChecked();
     await user.selectOptions(species, 'Cat');
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Adopted' })).not.toBeInTheDocument();
     await user.selectOptions(species, 'Dog');
     expect(screen.getByRole('checkbox', { name: 'Adopted' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Save record' })).toBeDisabled();
-    expect(integrated.owners).toBe(false);
-    expect(integrated.pets).toBe(false);
+    expect(integrated.owners).toBe(true);
+    expect(integrated.pets).toBe(true);
   });
 
   it('loads an existing adopted dog into the checkbox', async () => {
@@ -184,40 +200,33 @@ describe('browser navigation preferences', () => {
   it('uses defaults, reorders by drag without navigating, and restores after remount', async () => {
     const view = render(<TestApp path="/preview/" user={null} />);
     expect(menuLabels()).toEqual(defaultOrder);
-    const transfer = { setData: vi.fn() };
-    fireEvent.dragStart(screen.getByRole('button', { name: 'Drag Pet records to reorder' }), { dataTransfer: transfer });
-    const target = screen.getByRole('link', { name: 'Dashboard', exact: true }).closest('.nav-item');
-    fireEvent.dragOver(target, { dataTransfer: transfer });
-    fireEvent.drop(target, { dataTransfer: transfer });
-    expect(menuLabels()[0]).toBe('Pet records');
+    dragMenuItem('Pet Records', 'Dashboard');
+    expect(menuLabels()[0]).toBe('Pet Records');
     expect(JSON.parse(localStorage.getItem(previewKey))).toEqual(['pets', 'dashboard', 'owners', 'visits', 'clinics']);
-    await screen.findByRole('heading', { name: 'Welcome, sample provider' });
+    await screen.findByRole('heading', { name: 'Dashboard', level: 1 });
     view.unmount();
     render(<TestApp path="/preview/" user={null} />);
-    expect(menuLabels()[0]).toBe('Pet records');
+    expect(menuLabels()[0]).toBe('Pet Records');
   });
 
-  it('supports keyboard controls, separates users, and keeps preview preferences independent', async () => {
-    const user = userEvent.setup();
+  it('keeps saved drag order separate for each user and for preview', async () => {
     const view = render(<TestApp />);
-    const up = screen.getByRole('button', { name: 'Move Pet records up' });
-    up.focus();
-    await user.keyboard('{Enter}');
-    expect(menuLabels()).toEqual(['Dashboard', 'Pet records', 'Pet owners', 'Visits', 'Veterinary clinics']);
+    dragMenuItem('Pet Records', 'Pet Owners');
+    expect(menuLabels()).toEqual(['Dashboard', 'Pet Records', 'Pet Owners', 'Visits', 'Veterinary Clinics']);
     expect(JSON.parse(localStorage.getItem('vert:navigation:user:1'))[1]).toBe('pets');
     expect(screen.getByRole('link', { name: 'Account', exact: true }).closest('nav')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Audit history' })).not.toBeInTheDocument();
     view.rerender(<TestApp user={{ id: 2, name: 'Other provider' }} permissions={{ audit_read: true }} />);
     expect(menuLabels()).toEqual(defaultOrder);
     expect(screen.getByRole('link', { name: 'Audit history' })).toHaveAttribute('href', '/audit');
-    await user.click(screen.getByRole('button', { name: 'Move Visits up' }));
+    dragMenuItem('Visits', 'Pet Records');
     expect(JSON.parse(localStorage.getItem('vert:navigation:user:2'))[2]).toBe('visits');
     view.rerender(<TestApp />);
-    expect(menuLabels()[1]).toBe('Pet records');
+    expect(menuLabels()[1]).toBe('Pet Records');
     view.unmount();
     render(<TestApp path="/preview/" user={null} />);
     expect(menuLabels()).toEqual(defaultOrder);
-    await screen.findByRole('heading', { name: 'Welcome, sample provider' });
+    await screen.findByRole('heading', { name: 'Dashboard', level: 1 });
   });
 
   it.each(['invalid json', '{}', '["removed","pets","pets"]'])(
@@ -225,19 +234,18 @@ describe('browser navigation preferences', () => {
       localStorage.setItem(previewKey, saved);
       render(<TestApp path="/preview/" user={null} />);
       const expected = saved.startsWith('[')
-        ? ['Pet records', 'Dashboard', 'Pet owners', 'Visits', 'Veterinary clinics'] : defaultOrder;
+        ? ['Pet Records', 'Dashboard', 'Pet Owners', 'Visits', 'Veterinary Clinics'] : defaultOrder;
       expect(menuLabels()).toEqual(expected);
-      await screen.findByRole('heading', { name: 'Welcome, sample provider' });
+      await screen.findByRole('heading', { name: 'Dashboard', level: 1 });
     },
   );
 
   it('keeps reordering usable if browser storage is blocked', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
-    const user = userEvent.setup();
     render(<TestApp path="/preview/" user={null} />);
-    await user.click(screen.getByRole('button', { name: 'Move Pet records up' }));
-    expect(menuLabels()[1]).toBe('Pet records');
+    dragMenuItem('Pet Records', 'Pet Owners');
+    expect(menuLabels()[1]).toBe('Pet Records');
     expect(screen.getByText(/Browser storage is unavailable/)).toBeInTheDocument();
-    await screen.findByRole('heading', { name: 'Welcome, sample provider' });
+    await screen.findByRole('heading', { name: 'Dashboard', level: 1 });
   });
 });

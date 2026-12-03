@@ -22,6 +22,10 @@ const medication = {
   active: true,
   permissions: {},
 };
+// The read-only preview uses its own list so it works without signing in.
+const sampleMedications = [
+  'Rimadyl', 'Apoquel', 'Cerenia', 'Clavamox', 'Phenobarbital', 'Simparica', 'Galliprant',
+].map((name) => ({ id: name.toLowerCase(), name, clinical_attention: 'NOT_REVIEWED' }));
 const visit = {
   id: 'sample-visit',
   pet_id: 'sample-pet',
@@ -117,6 +121,10 @@ export const sampleApi = {
   visits: async () => [visit],
   visit: (id) => detail(visit, id),
   medication: (id) => detail(medication, id),
+  searchMedications: async (query, { exact = false } = {}) => {
+    const term = query.toLowerCase();
+    return sampleMedications.filter(({ id }) => exact ? id === term : id.includes(term));
+  },
   options: async () => ({
     owners: [owner],
     pets,

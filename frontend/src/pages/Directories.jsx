@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useWorkspace } from '../context/WorkspaceContext';
 import useResource from '../hooks/useResource';
 import { lookupText, ownerLabel, petLabel, petOwner } from '../utils/labels';
@@ -7,6 +8,7 @@ import {
   DateValue,
   EmptyState,
   Icon,
+  Notice,
   PageHeading,
   RecordLink,
   ResourceState,
@@ -16,7 +18,7 @@ import {
 
 const directories = {
   owners: {
-    title: 'Pet owners',
+    title: 'Pet Owners',
     description: 'Contact profiles maintained by your veterinary team.',
     singular: 'owner',
     create: '/owners/new',
@@ -24,7 +26,7 @@ const directories = {
     empty: 'No owner profiles available',
   },
   pets: {
-    title: 'Pet records',
+    title: 'Pet Records',
     description: 'Find an authorized patient and open the medical record.',
     singular: 'pet',
     create: '/pets/new',
@@ -40,15 +42,18 @@ const directories = {
     empty: 'No visits available',
   },
   clinics: {
-    title: 'Veterinary clinics',
+    title: 'Veterinary Clinics',
     description: 'Authorized clinic information and contact details.',
+    singular: 'clinic',
+    create: '/clinics/new',
     headers: ['Clinic', 'Address', 'Phone', ''],
     empty: 'No clinics available',
   },
 };
 
 export default function Directory({ kind }) {
-  const { api } = useWorkspace();
+  const { api, can, preview } = useWorkspace();
+  const location = useLocation();
   const definition = directories[kind];
   const resource = useResource(api[kind]);
   const [query, setQuery] = useState('');
@@ -83,7 +88,7 @@ export default function Directory({ kind }) {
             {ownerLabel(petOwner(item))}
           </td>
           <td>
-            <Value>{item.species}</Value>
+            <Value>{item.species_label || item.species}</Value>
             <small>
               <Value>{item.breed}</Value>
             </small>
@@ -103,7 +108,7 @@ export default function Directory({ kind }) {
           </td>
           <td>
             <span className="badge">
-              <Value>{item.status}</Value>
+              <Value>{item.status_label || item.status}</Value>
             </span>
           </td>
         </>
@@ -129,13 +134,14 @@ export default function Directory({ kind }) {
         title={definition.title}
         description={definition.description}
       >
-        {definition.create && (
+        {definition.create && can(`${kind}_create`) && (!preview || kind !== 'clinics') && (
           <RecordLink className="button" to={definition.create}>
             <Icon name="plus" />
             Create {definition.singular}
           </RecordLink>
         )}
       </PageHeading>
+      {location.state?.archiveMessage && <Notice>{location.state.archiveMessage}</Notice>}
       <ResourceState resource={resource} />
       <Card>
         <Search
@@ -179,17 +185,11 @@ export default function Directory({ kind }) {
               </tbody>
             </table>
           </div>
-        ) : (
+        ) : !resource.loading && !resource.error && (
           <EmptyState title={query ? 'No matching records' : definition.empty}>
-            {resource.error?.pending
-              ? 'The backend record service has not been connected.'
-              : 'Try another search, or return when authorized records are available.'}
+            {query ? 'Try a different name or search term.' : 'No authorized records are available.'}
           </EmptyState>
         )}
-        <p className="table-note">
-          Search covers loaded authorized records. The backend must provide
-          filtering and pagination for larger lists.
-        </p>
       </Card>
     </>
   );

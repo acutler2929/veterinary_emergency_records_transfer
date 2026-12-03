@@ -34,7 +34,7 @@ test('sample workflow stays read-only and makes unknown findings explicit', asyn
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/preview/');
   await expect(
-    page.getByRole('heading', { name: 'Welcome, sample provider' }),
+    page.getByRole('heading', { name: 'Dashboard', level: 1 }),
   ).toBeVisible();
   await page.screenshot({
     path: 'test-results/dashboard-desktop.png',
@@ -84,6 +84,16 @@ test('mobile navigation and forms fit the viewport', async ({ page }) => {
     }));
     expect(sizes.scroll, path).toBeLessThanOrEqual(sizes.width);
   }
+  await page.goto('/preview/medications/sample-medication/edit');
+  const medicationName = page.getByRole('combobox', { name: 'Medication name' });
+  await expect(medicationName).toHaveValue('Sample prescription');
+  await medicationName.click();
+  await expect(page.getByRole('listbox', { name: 'Medications' }).getByRole('option')).toHaveCount(7);
+  await medicationName.fill('CeR');
+  await page.getByRole('option', { name: 'Cerenia' }).click();
+  await expect(medicationName).toHaveValue('Cerenia');
+  await expect(page.getByRole('img', { name: 'Not Reviewed' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.goto('/preview/pets/sample-pet');
   await page.screenshot({
     path: 'test-results/pet-mobile.png',
@@ -93,11 +103,40 @@ test('mobile navigation and forms fit the viewport', async ({ page }) => {
   await expect(
     page.getByRole('navigation', { name: 'Main navigation' }),
   ).toBeVisible();
-  await page.getByRole('link', { name: 'Pet owners', exact: true }).click();
+  await page.getByRole('link', { name: 'Pet Owners', exact: true }).click();
   await expect(page).toHaveURL(/\/preview\/owners$/);
   await expect(
     page.getByRole('navigation', { name: 'Main navigation' }),
   ).toBeHidden();
+});
+
+test('note fields let users select and remove attachments', async ({ page }) => {
+  for (const [path, label] of [
+    ['/preview/owners/new', 'Owner notes'],
+    ['/preview/pets/new', 'Medical notes'],
+    ['/preview/visits/sample-visit/edit', 'Additional clinical notes'],
+  ]) {
+    await page.goto(path);
+    await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add attachment' })).toBeVisible();
+  }
+
+  const notes = page.getByLabel('Additional clinical notes', { exact: true });
+  await notes.fill('Sample notes');
+  const chooserPending = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Add attachment' }).click();
+  const chooser = await chooserPending;
+  await chooser.setFiles([
+    { name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('First sample') },
+    { name: 'second.txt', mimeType: 'text/plain', buffer: Buffer.from('Second sample') },
+  ]);
+  const files = page.getByRole('list', { name: 'Files selected for Additional clinical notes' });
+  await expect(files.getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Remove first.txt' }).click();
+  await expect(files.getByRole('listitem')).toHaveCount(1);
+  await expect(files.getByText('second.txt')).toBeVisible();
+  await expect(notes).toHaveValue('Sample notes');
+  await expect(page.getByRole('button', { name: 'Save record' })).toBeDisabled();
 });
 
 test('network failures give an actionable sign-in error', async ({ page }) => {
@@ -114,6 +153,34 @@ test('network failures give an actionable sign-in error', async ({ page }) => {
   await expect(
     page.getByText('Sign-in failed. Check your account details.'),
   ).toBeVisible();
+});
+
+// Mock the session and catalog so this test can run without a real account or FDA data.
+test('signed-in medication forms search Django and show the default attention label', async ({ page }) => {
+  await page.route('**/api/frontend/session/', (route) => route.fulfill({
+    json: { user: { id: 1, name: 'Test account', role: 'veterinarian' }, permissions: { dashboard_read: true, medications_read: true } },
+  }));
+  await page.route('**/api/frontend/options/', (route) => route.fulfill({
+    json: { pets: [], visits: [], medication_statuses: [] },
+  }));
+  await page.route('**/api/medications/catalog/?*', (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q');
+    return route.fulfill({
+      json: {
+        results: query === 'car' ? [{
+          id: 'test-selection', name: 'Catalog medication', active_ingredient: 'Carprofen',
+          clinical_attention: 'NOT_REVIEWED', fda_application_number: '141-053',
+        }] : [],
+      },
+    });
+  });
+  await page.goto('/medications/new');
+  const field = page.getByRole('combobox', { name: 'Medication name' });
+  await field.fill('car');
+  await page.getByRole('option', { name: 'Catalog medication' }).click();
+  await expect(field).toHaveValue('Catalog medication');
+  await expect(page.getByRole('img', { name: 'Not Reviewed' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save record' })).toBeDisabled();
 });
 
 test('shared branding and the primary slogan appear on login and sidebar', async ({ page }) => {
@@ -166,47 +233,57 @@ test('owner hierarchy, direct pet lookup, and adoption controls stay read-only',
 test('dragging navigation changes order without navigation and survives refresh', async ({ page }) => {
   await page.goto('/preview/');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await page.getByRole('button', { name: 'Drag Pet records to reorder' }).dragTo(
+  await expect(nav.getByRole('button')).toHaveCount(5);
+  await expect(nav.getByRole('button', { name: /^Drag .+ to reorder$/ })).toHaveCount(5);
+  await nav.getByRole('button', { name: 'Drag Pet Records to reorder' }).dragTo(
     nav.getByRole('link', { name: 'Dashboard', exact: true }),
   );
-  await expect(nav.getByRole('link').first()).toHaveText('Pet records');
+  await expect(nav.getByRole('link').first()).toHaveText('Pet Records');
   await expect(page).toHaveURL(/\/preview\/$/);
   await page.reload();
-  await expect(nav.getByRole('link').first()).toHaveText('Pet records');
+  await expect(nav.getByRole('link').first()).toHaveText('Pet Records');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('vert:navigation:preview'))))
     .toEqual(['pets', 'dashboard', 'owners', 'visits', 'clinics']);
-  await nav.getByRole('link', { name: 'Pet records', exact: true }).click();
+  await nav.getByRole('link', { name: 'Pet Records', exact: true }).click();
   await expect(page).toHaveURL(/\/preview\/pets$/);
 });
 
-test('keyboard reordering keeps user and preview preferences separate', async ({ page }) => {
+test('drag reordering keeps user and preview preferences separate', async ({ page }) => {
   let userId = 11;
   await page.route('**/api/frontend/session/', (route) => route.fulfill({
-    json: { user: { id: userId, name: 'Test provider' }, permissions: {}, csrf_token: 'test-only' },
+    json: {
+      user: { id: userId, name: 'Test provider', role: 'veterinarian' },
+      permissions: { dashboard_read: true, owners_read: true, pets_read: true, visits_read: true, clinics_read: true },
+      csrf_token: 'test-only',
+    },
+  }));
+  await page.route('**/api/frontend/dashboard/', (route) => route.fulfill({
+    json: { patients: [], recent_records: [], upcoming_visits: [], owners: [] },
   }));
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  const move = page.getByRole('button', { name: 'Move Pet records up' });
-  await move.focus();
-  await page.keyboard.press('Enter');
-  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet records');
-  await expect(move).toBeFocused();
+  await nav.getByRole('button', { name: 'Drag Pet Records to reorder' }).dragTo(
+    nav.getByRole('link', { name: 'Pet Owners', exact: true }),
+  );
+  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet Records');
   await page.reload();
-  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet records');
+  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet Records');
   userId = 22;
   await page.reload();
-  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet owners');
-  await page.getByRole('button', { name: 'Move Visits up' }).click();
+  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet Owners');
+  await nav.getByRole('button', { name: 'Drag Visits to reorder' }).dragTo(
+    nav.getByRole('link', { name: 'Pet Records', exact: true }),
+  );
   userId = 11;
   await page.reload();
-  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet records');
+  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet Records');
   await page.goto('/preview/');
-  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet owners');
+  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet Owners');
   await expect(page.getByRole('link', { name: 'Account', exact: true })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Account', exact: true })).toHaveCount(0);
 });
 
-test('narrow mobile pages and keyboard reordering fit without horizontal overflow', async ({ page }) => {
+test('narrow mobile pages and navigation fit without horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   for (const path of ['/login', '/preview/pets', '/preview/pets/new', '/preview/owners/new', '/preview/owners/sample-owner', '/preview/pets/sample-pet']) {
     await page.goto(path);
@@ -215,11 +292,12 @@ test('narrow mobile pages and keyboard reordering fit without horizontal overflo
   }
   await page.getByRole('button', { name: 'Toggle navigation' }).click();
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await page.getByRole('button', { name: 'Move Pet records up' }).focus();
-  await page.keyboard.press('Enter');
-  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet records');
+  await nav.getByRole('button', { name: 'Drag Pet Records to reorder' }).dragTo(
+    nav.getByRole('link', { name: 'Pet Owners', exact: true }),
+  );
+  await expect(nav.getByRole('link').nth(1)).toHaveText('Pet Records');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.screenshot({ path: 'test-results/navigation-mobile.png', fullPage: true });
-  await nav.getByRole('link', { name: 'Pet owners', exact: true }).click();
+  await nav.getByRole('link', { name: 'Pet Owners', exact: true }).click();
   await expect(page).toHaveURL(/\/preview\/owners$/);
 });

@@ -4,10 +4,10 @@ import { Icon } from './ui';
 
 const navigation = [
   { id: 'dashboard', to: '/', icon: 'dashboard', label: 'Dashboard' },
-  { id: 'owners', to: '/owners', icon: 'owners', label: 'Pet owners' },
-  { id: 'pets', to: '/pets', icon: 'paw', label: 'Pet records' },
+  { id: 'owners', to: '/owners', icon: 'owners', label: 'Pet Owners' },
+  { id: 'pets', to: '/pets', icon: 'paw', label: 'Pet Records' },
   { id: 'visits', to: '/visits', icon: 'visits', label: 'Visits' },
-  { id: 'clinics', to: '/clinics', icon: 'clinics', label: 'Veterinary clinics' },
+  { id: 'clinics', to: '/clinics', icon: 'clinics', label: 'Veterinary Clinics' },
 ];
 
 function loadOrder(key) {
@@ -24,17 +24,18 @@ function loadOrder(key) {
   return defaults;
 }
 
-export default function Navigation({ prefix, storageKey, onNavigate }) {
+export default function Navigation({ prefix, storageKey, permissions, onNavigate }) {
   const [order, setOrder] = useState(() => loadOrder(storageKey));
   const [announcement, setAnnouncement] = useState('');
   const dragged = useRef(null);
+  const visibleOrder = order.filter((id) => id === 'dashboard' || permissions[`${id}_read`] !== false);
 
-  function move(id, targetIndex) {
+  function move(id, targetId) {
     const next = order.filter((item) => item !== id);
-    next.splice(targetIndex, 0, id);
+    next.splice(order.indexOf(targetId), 0, id);
     setOrder(next);
     const label = navigation.find((item) => item.id === id).label;
-    let message = `${label} moved to position ${targetIndex + 1} of ${order.length}.`;
+    let message = `${label} moved to position ${visibleOrder.indexOf(targetId) + 1} of ${visibleOrder.length}.`;
     try {
       // Only stable menu IDs are stored, under this browser's user preference.
       if (storageKey) localStorage.setItem(storageKey, JSON.stringify(next));
@@ -46,9 +47,8 @@ export default function Navigation({ prefix, storageKey, onNavigate }) {
 
   return (
     <>
-      <p className="nav-help">Reorder with the drag handles or arrow buttons.</p>
       <nav aria-label="Main navigation">
-        {order.map((id, index) => {
+        {visibleOrder.map((id) => {
           const { to, icon, label } = navigation.find((item) => item.id === id);
           return (
             <div
@@ -63,7 +63,7 @@ export default function Navigation({ prefix, storageKey, onNavigate }) {
               onDrop={(event) => {
                 event.preventDefault();
                 if (dragged.current && dragged.current !== id)
-                  move(dragged.current, index);
+                  move(dragged.current, id);
                 dragged.current = null;
               }}
             >
@@ -96,24 +96,6 @@ export default function Navigation({ prefix, storageKey, onNavigate }) {
                 <Icon name={icon} />
                 {label}
               </NavLink>
-              <div className="nav-moves">
-                <button
-                  type="button"
-                  aria-label={`Move ${label} up`}
-                  disabled={index === 0}
-                  onClick={() => move(id, index - 1)}
-                >
-                  <span aria-hidden="true">↑</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Move ${label} down`}
-                  disabled={index === order.length - 1}
-                  onClick={() => move(id, index + 1)}
-                >
-                  <span aria-hidden="true">↓</span>
-                </button>
-              </div>
             </div>
           );
         })}

@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, isPreview, mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const backend = env.DJANGO_DEV_URL || 'http://127.0.0.1:8000';
   return {
@@ -14,8 +14,8 @@ export default defineConfig(({ mode }) => {
         '/accounts': { target: backend },
       },
     },
-    // Django maps the contents of dist/ directly to the root of /static/.
-    base: '/static/',
+    // Django serves built assets under /static/, while Vite serves app routes at /.
+    base: command === 'build' || isPreview ? '/static/' : '/',
     // Folder Vite sends the compiled build to.
     build: {
       outDir: '../apps/vert_core/dist',

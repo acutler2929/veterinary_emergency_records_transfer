@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ownerLabel, petLabel, petOwner } from '../utils/labels';
 import { isDog } from '../utils/validation';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -18,10 +18,62 @@ import {
 
 function SavedNotice() {
   const location = useLocation();
+  if (location.state?.archiveMessage)
+    return <Notice>{location.state.archiveMessage}</Notice>;
   return location.state?.saved ? (
     <Notice>The backend confirmed this record was saved.</Notice>
   ) : null;
 }
+
+function ArchiveAction({ record, label, archive, returnTo }) {
+  const navigate = useNavigate();
+  const { preview, prefix } = useWorkspace();
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  if (preview || !record?.permissions?.archive) return null;
+
+  async function submit() {
+    setSaving(true);
+    setError('');
+    try {
+      const result = await archive(record.id, record.updated_at);
+      if (result.id !== record.id || !result.archived_at)
+        throw new Error('Django did not confirm the archive.');
+      navigate(`${prefix}${returnTo}`, {
+        replace: true,
+        state: { archiveMessage: `The ${label} was archived.` },
+      });
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div>
+      {confirming ? (
+        <>
+          <button type="button" className="button secondary" disabled={saving} onClick={submit}>
+            {saving ? 'Archiving…' : 'Confirm archive'}
+          </button>
+          <button type="button" className="button secondary" disabled={saving} onClick={() => {
+            setConfirming(false);
+            setError('');
+          }}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button type="button" className="button secondary" onClick={() => setConfirming(true)}>
+          Archive {label}
+        </button>
+      )}
+      {error && <Notice danger>{error}</Notice>}
+    </div>
+  );
+}
+
 function Facts({ entries }) {
   return (
     <dl className="facts">
@@ -38,7 +90,7 @@ function Facts({ entries }) {
 }
 export function OwnerDetail() {
   const { id } = useParams();
-  const { api } = useWorkspace();
+  const { api, can, preview } = useWorkspace();
   const resource = useResource(api.owner, id);
   const owner = resource.data;
   return (
@@ -47,17 +99,20 @@ export function OwnerDetail() {
         title={owner ? ownerLabel(owner) : 'Owner profile'}
         description={`Owner ID: ${id}`}
       >
-        <RecordLink className="button secondary" to={`/owners/${id}/edit`}>
-          Edit owner
-        </RecordLink>
-        <RecordLink className="button" to={`/pets/new?owner_id=${id}`}>
-          <Icon name="plus" />
-          Add pet
-        </RecordLink>
+        {owner && (preview || owner.permissions?.update) && (
+          <RecordLink className="button secondary" to={`/owners/${id}/edit`}>Edit owner</RecordLink>
+        )}
+        {owner && can('pets_create') && (
+          <RecordLink className="button" to={`/pets/new?owner_id=${id}`}>
+            <Icon name="plus" />
+            Add pet
+          </RecordLink>
+        )}
+        <ArchiveAction key={id} record={owner} label="owner" archive={api.archiveOwner} returnTo="/owners" />
       </PageHeading>
       <SavedNotice />
       <ResourceState resource={resource} />
-      <div className="detail-grid">
+      {owner && <div className="detail-grid">
         <Card title="Contact information">
           <Facts
             entries={[
@@ -81,30 +136,30 @@ export function OwnerDetail() {
                 to={`/pets/${pet.id}`}
               >
                 <span className="patient-avatar">
-                  <Icon name="pets" />
+                  <Icon name="paw" />
                 </span>
                 <div>
                   <strong>{petLabel(pet, owner)}</strong>
                   <p>
-                    {pet.species} · {pet.breed || 'Breed not recorded'}
+                    {pet.species_label || pet.species} · {pet.breed || 'Breed not recorded'}
                   </p>
                 </div>
                 <Icon name="arrow" size={18} />
               </RecordLink>
             ))
           ) : (
-            <EmptyState title="Associated pets unavailable">
-              This owner’s pet list has not been loaded.
+            <EmptyState title="No associated pets">
+              No active pets are associated with this owner.
             </EmptyState>
           )}
         </Card>
-      </div>
+      </div>}
     </>
   );
 }
 export function ClinicDetail() {
   const { id } = useParams();
-  const { api } = useWorkspace();
+  const { api, preview } = useWorkspace();
   const resource = useResource(api.clinic, id);
   const clinic = resource.data;
   return (
@@ -113,9 +168,9 @@ export function ClinicDetail() {
         title={clinic?.name || 'Clinic information'}
         description={`Clinic ID: ${id}`}
       >
-        <RecordLink to={`/clinics/${id}/edit`} className="button secondary">
-          Edit clinic
-        </RecordLink>
+        {clinic && (preview || clinic.permissions?.update) && (
+          <RecordLink to={`/clinics/${id}/edit`} className="button secondary">Edit clinic</RecordLink>
+        )}
       </PageHeading>
       <SavedNotice />
       <ResourceState resource={resource} />
@@ -124,7 +179,7 @@ export function ClinicDetail() {
           Clinic information is read-only. Edit access has not been granted.
         </Notice>
       )}
-      <Card title="Clinic contact details">
+      {clinic && <Card title="Clinic contact details">
         <Facts
           entries={[
             ['Clinic identifier', id],
@@ -133,7 +188,7 @@ export function ClinicDetail() {
             ['Phone', clinic?.phone],
           ]}
         />
-      </Card>
+      </Card>}
     </>
   );
 }
@@ -156,7 +211,7 @@ export function MedicalFinding({ title, finding, children }) {
 
 export function PetDetail() {
   const { id } = useParams();
-  const { api } = useWorkspace();
+  const { api, can, preview } = useWorkspace();
   const resource = useResource(api.pet, id);
   const pet = resource.data;
   const [failedPhoto, setFailedPhoto] = useState(null);
@@ -173,6 +228,8 @@ export function PetDetail() {
   const medicationFinding = activeMedications.length
     ? { state: 'recorded', text: pet?.critical?.medications?.text }
     : pet?.critical?.medications;
+  const canCreateVisit = pet && can('visits_create');
+  const canAddMedication = pet && can('medications_create');
   return (
     <>
       <PageHeading
@@ -180,16 +237,20 @@ export function PetDetail() {
         title={pet ? petLabel(pet) : 'Pet medical record'}
         description={`Patient ID: ${id}`}
       >
-        <RecordLink to={`/pets/${id}/edit`} className="button secondary">
-          Edit pet
-        </RecordLink>
-        <RecordLink to={`/visits/new?pet_id=${id}`} className="button">
-          <Icon name="plus" />
-          Create visit
-        </RecordLink>
+        {pet && (preview || pet.permissions?.update) && (
+          <RecordLink to={`/pets/${id}/edit`} className="button secondary">Edit pet</RecordLink>
+        )}
+        {canCreateVisit && (
+          <RecordLink to={`/visits/new?pet_id=${id}`} className="button">
+            <Icon name="plus" />
+            Create visit
+          </RecordLink>
+        )}
+        <ArchiveAction key={id} record={pet} label="pet" archive={api.archivePet} returnTo="/pets" />
       </PageHeading>
       <SavedNotice />
       <ResourceState resource={resource} />
+      {pet && <>
       <section className="patient-summary">
         <div className="pet-photo">
           {photoUrl && failedPhoto !== photoUrl ? (
@@ -200,14 +261,14 @@ export function PetDetail() {
             />
           ) : (
             <span role="img" aria-label="Pet photograph unavailable">
-              <Icon name="pets" size={48} />
+              <Icon name="paw" size={48} />
             </span>
           )}
         </div>
         <div>
           <h2>{pet ? petLabel(pet) : 'Patient information unavailable'}</h2>
           <p>
-            <Value>{pet?.species}</Value> · <Value>{pet?.breed}</Value>
+            <Value>{pet.species_label || pet.species}</Value> · <Value>{pet.breed}</Value>
           </p>
           {pet?.owner_id && (
             <RecordLink to={`/owners/${pet.owner_id}`} className="text-link">
@@ -228,7 +289,8 @@ export function PetDetail() {
           <span>
             Date of birth
             <strong>
-              <DateValue value={pet?.date_of_birth} />
+              <DateValue value={pet.date_of_birth} />
+              {pet.is_birth_date_estimated && ' (estimated)'}
             </strong>
           </span>
         </div>
@@ -281,7 +343,7 @@ export function PetDetail() {
           <Card title="Patient information">
             <Facts
               entries={[
-                ['Species', pet?.species],
+                ['Species', pet.species_label || pet.species],
                 ...(isDog(pet?.species)
                   ? [[
                       'Adopted',
@@ -291,9 +353,11 @@ export function PetDetail() {
                     ]]
                   : []),
                 ['Breed', pet?.breed],
-                ['Sex', pet?.sex],
+                ['Sex', pet.sex_label || pet.sex],
+                ['Reproductive status', pet.reproductive_status_label || pet.reproductive_status],
                 ['Age when date is unknown', pet?.age],
                 ['Color / markings', pet?.color_markings],
+                ['Microchip status', { yes: 'Yes', no: 'No', unknown: 'Unknown' }[pet.microchip_status]],
                 ['Microchip ID', pet?.microchip_id],
               ]}
             />
@@ -308,7 +372,7 @@ export function PetDetail() {
           <Card
             title="Visit history"
             action={
-              <RecordLink to={`/visits/new?pet_id=${id}`} className="text-link">
+              canCreateVisit && <RecordLink to={`/visits/new?pet_id=${id}`} className="text-link">
                 Create visit
               </RecordLink>
             }
@@ -321,13 +385,13 @@ export function PetDetail() {
                   className="visit-card"
                 >
                   <span className="badge">
-                    <Value>{visit.status}</Value>
+                    <Value>{visit.status_label || visit.status}</Value>
                   </span>
                   <h3>
                     <DateValue value={visit.occurred_at} />
                   </h3>
                   <p>
-                    <Value>{visit.presenting_concern}</Value>
+                    <Value>{visit.presenting_concern || visit.reason}</Value>
                   </p>
                   <small>
                     <Value>{visit.clinician_name}</Value>
@@ -335,15 +399,15 @@ export function PetDetail() {
                 </RecordLink>
               ))
             ) : (
-              <EmptyState title="Visit history unavailable">
-                No visit history has been supplied for this record.
+              <EmptyState title="No visits recorded">
+                Recorded visits will appear here.
               </EmptyState>
             )}
           </Card>
           <Card
             title="Medication entries"
             action={
-              <RecordLink
+              canAddMedication && <RecordLink
                 to={`/medications/new?pet_id=${id}`}
                 className="text-link"
               >
@@ -362,41 +426,46 @@ export function PetDetail() {
                     <strong>{med.name}</strong>
                     <small>{med.directions}</small>
                   </div>
-                  <span className="badge">{med.status || 'Not recorded'}</span>
+                  <span className="badge">{med.status_label || med.status || 'Not recorded'}</span>
                 </RecordLink>
               ))
             ) : (
-              <EmptyState title="Medication history unavailable">
-                Missing medication data is not a confirmed absence.
+              <EmptyState title="No medication entries recorded">
+                Check recorded findings before relying on medication history.
               </EmptyState>
             )}
           </Card>
         </div>
       </div>
+      </>}
     </>
   );
 }
 export function VisitDetail() {
   const { id } = useParams();
-  const { api } = useWorkspace();
+  const { api, can, preview } = useWorkspace();
   const resource = useResource(api.visit, id);
   const visit = resource.data;
   return (
     <>
       <PageHeading title="Visit documentation" description={`Visit ID: ${id}`}>
-        <RecordLink to={`/visits/${id}/edit`} className="button secondary">
-          Edit documentation
-        </RecordLink>
-        <RecordLink
-          to={`/medications/new?visit_id=${id}${visit?.pet_id ? `&pet_id=${visit.pet_id}` : ''}`}
-          className="button"
-        >
-          <Icon name="plus" />
-          Add medication
-        </RecordLink>
+        {visit && (preview || visit.permissions?.update) && (
+          <RecordLink to={`/visits/${id}/edit`} className="button secondary">Edit documentation</RecordLink>
+        )}
+        {visit && can('medications_create') && (
+          <RecordLink
+            to={`/medications/new?visit_id=${id}${visit.pet_id ? `&pet_id=${visit.pet_id}` : ''}`}
+            className="button"
+          >
+            <Icon name="plus" />
+            Add medication
+          </RecordLink>
+        )}
+        <ArchiveAction key={id} record={visit} label="visit" archive={api.archiveVisit} returnTo="/visits" />
       </PageHeading>
       <SavedNotice />
       <ResourceState resource={resource} />
+      {visit && <>
       <Card title="Encounter">
         <Facts
           entries={[
@@ -410,11 +479,13 @@ export function VisitDetail() {
             ],
             ['Clinic', visit?.clinic_name],
             ['Clinician', visit?.clinician_name],
+            ['Encounter type', visit.entry_type_label || visit.entry_type],
+            ['Reason', visit.reason],
             [
               'Date and time',
               <DateValue key="date" value={visit?.occurred_at} />,
             ],
-            ['Status', visit?.status],
+            ['Status', visit.status_label || visit.status],
             ['Author', visit?.author],
             [
               'Last updated',
@@ -440,12 +511,23 @@ export function VisitDetail() {
           </Card>
         ))}
       </div>
+      {visit.medications?.length > 0 && (
+        <Card title="Associated medications">
+          {visit.medications.map((medication) => (
+            <RecordLink key={medication.id} to={`/medications/${medication.id}`} className="list-row">
+              <strong>{medication.name}</strong>
+              <span className="badge">{medication.status_label || medication.status}</span>
+            </RecordLink>
+          ))}
+        </Card>
+      )}
+      </>}
     </>
   );
 }
 export function MedicationDetail() {
   const { id } = useParams();
-  const { api } = useWorkspace();
+  const { api, preview } = useWorkspace();
   const resource = useResource(api.medication, id);
   const medication = resource.data;
   return (
@@ -454,17 +536,32 @@ export function MedicationDetail() {
         title={medication?.name || 'Medication entry'}
         description={`Medication ID: ${id}`}
       >
-        <RecordLink to={`/medications/${id}/edit`} className="button secondary">
-          Edit medication
-        </RecordLink>
+        {medication && (preview || medication.permissions?.update) && (
+          <RecordLink to={`/medications/${id}/edit`} className="button secondary">Edit medication</RecordLink>
+        )}
+        <ArchiveAction
+          key={id}
+          record={medication}
+          label="medication"
+          archive={api.archiveMedication}
+          returnTo={medication?.pet_id ? `/pets/${medication.pet_id}` : '/pets'}
+        />
       </PageHeading>
       <SavedNotice />
       <ResourceState resource={resource} />
-      <Card title="Medication details">
+      {medication && <Card title="Medication details">
         <Facts
           entries={[
             ['Name', medication?.name],
-            ['Status', medication?.status],
+            ['Status', medication.status_label || medication.status],
+            ['Clinical attention', medication.clinical_attention_label || 'Not reviewed'],
+            ...(medication.catalog_source ? [
+              ['Catalog source', { openfda: 'openFDA', green_book: 'FDA Green Book' }[medication.catalog_source] || medication.catalog_source],
+              ['Active ingredient', medication.active_ingredient],
+              ['FDA application number', medication.fda_application_number],
+            ] : []),
+            ...(medication.started_on ? [['Start date', <DateValue key="start" value={medication.started_on} />]] : []),
+            ...(medication.ended_on ? [['End date', <DateValue key="end" value={medication.ended_on} />]] : []),
             [
               'Pet',
               medication?.pet_id ? (
@@ -487,7 +584,7 @@ export function MedicationDetail() {
         <p className="clinical-text">
           <Value>{medication?.directions}</Value>
         </p>
-      </Card>
+      </Card>}
     </>
   );
 }

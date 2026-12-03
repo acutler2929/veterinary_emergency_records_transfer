@@ -163,15 +163,9 @@ small {
   flex-direction: column;
   gap: 7px;
 }
-.nav-help {
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.5;
-  margin: 0 0 12px;
-}
 .nav-item {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 24px;
+  grid-template-columns: 18px minmax(0, 1fr);
   align-items: center;
 }
 .sidebar .nav-item a {
@@ -182,8 +176,7 @@ small {
 .nav-item svg {
   flex-shrink: 0;
 }
-.nav-drag,
-.nav-moves button {
+.nav-drag {
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -191,22 +184,10 @@ small {
   padding: 0;
   width: 100%;
   min-height: 24px;
-}
-.nav-drag {
   cursor: grab;
 }
 .nav-drag:active {
   cursor: grabbing;
-}
-.nav-moves {
-  display: flex;
-  flex-direction: column;
-}
-.nav-moves button:hover:not(:disabled) {
-  background: #e9f4f3;
-}
-.nav-moves button:disabled {
-  color: #a0b3b5;
 }
 .sidebar nav a,
 .sidebar-bottom > a {
@@ -398,9 +379,6 @@ main#main-content {
   font-size: 12px;
   color: #45686c;
   margin: 0;
-}
-.dashboard-banner .eyebrow {
-  font-size: 9px;
 }
 .banner-art {
   position: relative;
@@ -887,6 +865,101 @@ td {
   font-size: 10px;
   margin-top: 5px;
 }
+.field-attachments {
+  margin-top: 8px;
+}
+.field-attachments .button.small {
+  margin: 0;
+}
+.field-attachments ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.field-attachments li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.medication-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+}
+.medication-combobox {
+  position: relative;
+}
+.medication-combobox input {
+  padding-right: 34px;
+}
+.medication-chevron {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+/* Put the results over the form so opening the list doesn't push other fields down. */
+.medication-options {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 5px);
+  inset-inline: 0;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 16px rgb(32 56 62 / 12%);
+  max-height: 18rem;
+  overflow-y: auto;
+  font-size: 14px;
+}
+.medication-options ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.medication-options li {
+  cursor: pointer;
+  padding: 10px 12px;
+}
+.medication-options li:hover,
+.medication-options [aria-selected='true'] {
+  background: #e9f4f3;
+  color: var(--dark-teal);
+}
+.medication-options p {
+  color: var(--muted);
+  margin: 0;
+  padding: 10px 12px;
+}
+.clinical-attention {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f5f8f8;
+  color: white;
+}
+.clinical-attention[data-attention='HIGH_ATTENTION'] {
+  background: #ab3435;
+}
+.clinical-attention[data-attention='ADDITIONAL_REVIEW'] {
+  background: #9b550c;
+}
+.clinical-attention[data-attention='ROUTINE'] {
+  background: #216f4b;
+}
+.clinical-attention[data-attention='NOT_REVIEWED'] {
+  background: #596970;
+}
 .checkbox-field {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
@@ -1177,10 +1250,9 @@ td {
     margin-top: 22px;
   }
   .nav-item {
-    grid-template-columns: 32px minmax(0, 1fr) 44px;
+    grid-template-columns: 32px minmax(0, 1fr);
   }
-  .nav-drag,
-  .nav-moves button {
+  .nav-drag {
     min-height: 44px;
   }
   .sidebar-bottom {
