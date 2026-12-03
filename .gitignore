@@ -11,11 +11,23 @@ venv/
 env.py
 *env.py
 
+# Do not track secrets or database backups
+.env
+.env.*
+!.env.example
+backups/
+*.sql
+*.dump
+*.backup
+.pgpass
+.envrc
+
 # Do not track development-related Django files.
 *.sqlite3
 
 # Do not track compiled CSS/JS files.
 dist/
+staticfiles/
 node_modules/
 *.sass-cache/delete commit
 *.css
