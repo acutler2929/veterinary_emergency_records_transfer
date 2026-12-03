@@ -33,11 +33,15 @@ class NoRole(Role):
     def visible_records(self, request):
         return User.objects.none()
 
+# Each key needs its own object: frontend_auth finds the role's name by identity.
+# clinic_staff behaves like veterinarian until permissions are split (later task).
 ROLES = {
-    'pet owner' : PetOwnerRole(),
-    'medical provider' : MedicalProviderRole(),
+    'pet_owner' : PetOwnerRole(),
+    'veterinarian' : MedicalProviderRole(),
+    'clinic_staff' : MedicalProviderRole(),
     'admin' : AdminRole(),
 }
+
 
 def get_role(request):
     if request.user.is_superuser:
