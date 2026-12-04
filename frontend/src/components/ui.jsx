@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { formatPhone } from '../utils/phone';
 
 const paths = {
   dashboard: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -119,8 +120,12 @@ export function Field({ field, value, error, onChange, options = [] }) {
     id: name,
     name,
     required,
-    value: value ?? '',
-    onChange: (event) => onChange(name, event.target.value),
+    value: type === 'tel' ? formatPhone(value) : (value ?? ''),
+    onChange: (event) =>
+      onChange(
+        name,
+        type === 'tel' ? formatPhone(event.target.value) : event.target.value,
+      ),
     'aria-invalid': Boolean(error),
     'aria-describedby': `${name}-help${error ? ` ${name}-error` : ''}`,
   };
