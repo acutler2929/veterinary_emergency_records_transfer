@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import useResource from '../hooks/useResource';
-import { integrated } from '../services/api';
+import { authApi, integrated } from '../services/api';
 import {
   Card,
   Field,
@@ -64,11 +64,13 @@ export default function RecordForm({ kind, publicForm = false }) {
   const auth = useAuth();
   const navigate = useNavigate();
   const [values, setValues] = useState(() => initialValues(definition, query));
+  const [draftRecord, setDraftRecord] = useState(null);
   const [catalogId, setCatalogId] = useState(null);
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState('');
   const [valid, setValid] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [registrationStatus, setRegistrationStatus] = useState('');
   const summary = useRef(null);
   const resource = useResource(
     id && definition.loader ? api[definition.loader] : noRecord,
@@ -80,9 +82,15 @@ export default function RecordForm({ kind, publicForm = false }) {
   useEffect(() => {
     if (resource.data) {
       setValues(editValues(resource.data, definition.fields));
+      setDraftRecord(resource.data);
       setCatalogId(null);
+      setErrors({});
+      setMessage('');
+      setValid(false);
     }
   }, [resource.data, definition.fields]);
+  // Keep edit controls hidden until the current response has populated the draft.
+  const draftReady = !id || Boolean(resource.data && draftRecord === resource.data);
   const allowed =
     publicForm ||
     (id
@@ -92,7 +100,8 @@ export default function RecordForm({ kind, publicForm = false }) {
     integrated[definition.capability] &&
     allowed &&
     !preview &&
-    (!id || Boolean(resource.data)) &&
+    (!publicForm || !auth?.loading) &&
+    draftReady &&
     !options.loading &&
     !options.error;
   const needsOwnerClinic = !id && !preview && auth?.permissions?.clinics_edit === true &&
@@ -143,7 +152,7 @@ export default function RecordForm({ kind, publicForm = false }) {
         field.type === 'select' &&
         values[field.name] &&
         choices &&
-        !choices.some(
+        !fieldOptions(field).some(
           (item) =>
             String(item.value ?? item.id) === String(values[field.name]),
         )
@@ -159,6 +168,7 @@ export default function RecordForm({ kind, publicForm = false }) {
   }
   async function submit(event) {
     event.preventDefault();
+    if (!draftReady || saving) return;
     if (!check()) return;
     if (!canSave) {
       setMessage(
@@ -167,6 +177,7 @@ export default function RecordForm({ kind, publicForm = false }) {
       return;
     }
     setSaving(true);
+    setValid(false);
     try {
       const payload = normalizeValues(values, visibleFields);
       if (resource.data?.updated_at) payload.updated_at = resource.data.updated_at;
@@ -179,17 +190,14 @@ export default function RecordForm({ kind, publicForm = false }) {
         if (!payload.entry_type) delete payload.entry_type;
         if (!payload.reason) delete payload.reason;
       }
-      if (kind === 'reset') payload.token = query.get('token');
-      const result = await api[definition.saver](payload, id);
       if (publicForm) {
-        if (result.confirmed !== true)
+        const result = await authApi.register(payload);
+        if (result.confirmed !== true || result.status !== 'pending')
           throw new Error('Django did not confirm this operation.');
-        setMessage(
-          kind === 'recovery'
-            ? 'If this account is eligible, check your email for a reset link.'
-            : 'Django confirmed the request. You can return to sign in.',
-        );
+        setValues(initialValues(definition, query));
+        setRegistrationStatus(result.message || 'Eligible requests are reviewed before clinic access is granted.');
       } else {
+        const result = await api[definition.saver](payload, id);
         if (!result.id)
           throw new Error(
             'The backend did not return a saved record. No save was confirmed.',
@@ -208,6 +216,7 @@ export default function RecordForm({ kind, publicForm = false }) {
           : String(messages);
       }
       setErrors(fieldErrors);
+      if (Object.keys(fieldErrors).length) setTimeout(() => summary.current?.focus(), 0);
     } finally {
       setSaving(false);
     }
@@ -215,6 +224,7 @@ export default function RecordForm({ kind, publicForm = false }) {
   const heading = publicForm
     ? definition.title
     : `${id ? 'Edit' : 'Create'} ${definition.title}`;
+  if (registrationStatus) return <Notice>{registrationStatus}</Notice>;
   return (
     <>
       {!publicForm && (
@@ -234,11 +244,6 @@ export default function RecordForm({ kind, publicForm = false }) {
           only.
         </Notice>
       )}
-      {kind === 'registration' && (
-        <p className="muted">
-          For veterinary providers and approved clinic staff.
-        </p>
-      )}
       {kind === 'owner' && resource.data?.name &&
         !resource.data.first_name && !resource.data.last_name && (
           <Notice>
@@ -246,21 +251,16 @@ export default function RecordForm({ kind, publicForm = false }) {
             names separately; the existing full name has not been split.
           </Notice>
         )}
-      {kind === 'reset' && (
-        <Notice danger>
-          {query.get('token')
-            ? 'Reset link validity and expiration cannot be verified until the Django reset integration is connected.'
-            : 'This reset link is missing its token. Open the full link from your recovery email.'}
-        </Notice>
-      )}
-      {!publicForm && <ResourceState resource={resource} />}
+      {!publicForm && <ResourceState resource={
+        resource.data && !draftReady ? { ...resource, loading: true } : resource
+      } />}
       <ResourceState resource={options} />
-      {!publicForm && !allowed && integrated[definition.capability] && (
+      {!publicForm && draftReady && !allowed && integrated[definition.capability] && (
         <Notice>You do not have permission to save this record.</Notice>
       )}
       <Card>
         <form noValidate onSubmit={submit}>
-          {Object.values(errors).some(Boolean) && (
+          {draftReady && Object.values(errors).some(Boolean) && (
             <div
               role="alert"
               className="error-summary"
@@ -271,23 +271,13 @@ export default function RecordForm({ kind, publicForm = false }) {
               still here.
             </div>
           )}
-          {message && (
-            <Notice
-              danger={
-                !publicForm ||
-                (!message.startsWith('If this') &&
-                  !message.startsWith('Django confirmed'))
-              }
-            >
-              {message}
-            </Notice>
-          )}
-          {valid && (
+          {draftReady && message && <Notice danger>{message}</Notice>}
+          {draftReady && valid && (
             <p role="status" className="validation-success">
               Inputs passed the frontend checks. Nothing has been saved.
             </p>
           )}
-          <div className="form-grid">
+          {draftReady && <div className="form-grid">
             {visibleFields.map((field) => (
               <Field
                 key={`${id ?? ''}:${field.name}`}
@@ -307,26 +297,20 @@ export default function RecordForm({ kind, publicForm = false }) {
                 recordedAttention={resource.data?.name === values.name ? resource.data?.clinical_attention : null}
               />
             ))}
-          </div>
+          </div>}
           <div className="form-actions">
-            <button type="button" className="button secondary" onClick={check}>
+            <button type="button" className="button secondary" onClick={check} disabled={!draftReady}>
               Check form
             </button>
             <button
               type="submit"
               className="button"
-              disabled={
-                !canSave || saving || (kind === 'reset' && !query.get('token'))
-              }
+              disabled={!canSave || saving}
             >
               {saving
                 ? 'Saving…'
                 : publicForm
-                  ? kind === 'recovery'
-                    ? 'Send reset link'
-                    : kind === 'reset'
-                      ? 'Reset password'
-                      : 'Register'
+                  ? 'Register'
                   : 'Save record'}
             </button>
             {!publicForm && (

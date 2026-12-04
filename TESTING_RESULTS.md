@@ -1,5 +1,49 @@
 # JakesTest verification
 
+## Running Compose application review
+
+The original `localhost:8000` stack was serving the `ef43370` React build and PostgreSQL 17.12 as `vert_app`. The served HTML and JavaScript matched the workspace build byte for byte. A fresh Chrome session sent the correct `{login,password}` request, and both the network response and container log reported HTTP 400. PostgreSQL held zero accounts, including the requested `vert` login and the optional role demos. The registration screen showed its old placeholder and the API route returned 404. The running Django catalog had zero imported Green Book products. Its empty query returned no options, although typed FDA searches returned results.
+
+The earlier totals included the same Django suite on two databases and a browser fixture that seeded accounts and mocked FDA. The current [workflow checklist](FRONTEND_WORKFLOWS.md) distinguishes those test methods from the browser against the real Compose service. The live browser also reproduced an edit-loading race that could erase the first change after opening an existing record. The form now waits for the record before accepting edits.
+
+| Test method | Final result |
+| --- | --- |
+| Real Chrome, isolated Compose and PostgreSQL | 4 workflow cases passed, 0 failed. Covered signup and admin approval, all supported roles, CRUD and archiving, catalog suggestions, real Carprofen selection, and local password recovery entry. |
+| Real Chrome after Compose container recreation | 1 passed, 0 failed. The same edited owner, pet, visit, and medication were available. The seeded account ID, password hash and clinic stayed the same. |
+| Real Chrome smoke on `localhost:8000` | Passed. The current bundle loaded, `vert` signed in and out, invalid credentials showed a useful error, live FDA options appeared, mobile clinics rendered, and registration opened. The guarded audit route and unmatched-page fallback also rendered. |
+| Real Chrome recovery smoke on isolated Compose | Passed. Opened the local console-email reset link, changed the fictional owner's password, and signed in through React with the new password. |
+| Existing provider browser tests with mocks and preview | 11 passed, 0 failed. |
+| Isolated Django tests on PostgreSQL | 51 passed, 0 failed. |
+| Isolated Django tests on SQLite | 51 passed, 0 failed. No migration drift. |
+| Vitest | 100 passed across 6 files, 0 failed. |
+| ESLint, production build and original Compose refresh | Passed. PostgreSQL volume retained, migration `0021` applied, and the deployed HTML, JavaScript, auth and medication source matched the workspace build. |
+
+### Reproduce the isolated browser review
+
+Use a separate Compose project. The browser suite writes fictional records, submits a fictional enrollment, and approves it through Django admin. The isolated database and known test users stay separate from the ordinary `localhost:8000` stack.
+
+```powershell
+$env:VERT_HTTP_PORT = '18081'
+$env:VERT_DOCKER_IMAGE = 'vert-jakestest:browser-qa'
+$env:VERT_CONSOLE_EMAIL = 'True'
+docker compose -p vertbrowserqa up --build -d
+docker compose -p vertbrowserqa exec web python manage.py seed_demo
+docker compose -p vertbrowserqa exec web python manage.py createsuperuser --username compose_review_admin
+$env:VERT_COMPOSE_BROWSER_URL = 'http://localhost:18081'
+$env:VERT_COMPOSE_DEMO_PASSWORD = Read-Host 'Fictional seed account password'
+$env:VERT_COMPOSE_ADMIN_PASSWORD = Read-Host 'Fictional review superuser password'
+$env:VERT_COMPOSE_RECEIPT = Join-Path ([IO.Path]::GetTempPath()) 'vert-compose-browser-receipt.json'
+$env:VERT_COMPOSE_TEST_CONSOLE_EMAIL = '1'
+$env:PLAYWRIGHT_CHANNEL = 'chrome'
+pnpm --dir frontend test:e2e compose.spec.js --grep-invert 'after a Compose restart'
+docker compose -p vertbrowserqa down
+docker compose -p vertbrowserqa up -d
+$env:VERT_COMPOSE_RESTART_CHECK = '1'
+pnpm --dir frontend test:e2e compose.spec.js --grep 'after a Compose restart'
+```
+
+Keep the receipt and named volumes between the first suite and the restart check. Passwords are for the isolated fixtures. Local console recovery is optional, and the corresponding browser request runs only when the console-email test flag is set.
+
 ## December 3 synchronization with `database-dev`
 
 The local checkpoint was `c3e1768`. Gage's seven new commits ran from `00fd81d` through `7c0aa13`. The merge resolved eight file conflicts across Django routes, admin, roles, authentication, the record API, demo seeding, and the React API client and tests. The resolved application has one set of record routes and one active migration chain. The original checkout and the previous Windows PostgreSQL data directory were kept for reference.

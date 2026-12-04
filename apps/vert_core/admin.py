@@ -94,12 +94,41 @@ class MedicationAdmin(ViewOnlyAdmin):
     search_fields = ("name", "pet__name")
 
 
+class ProfileApprovalForm(forms.ModelForm):
+    def clean(self):
+        data = super().clean()
+        first_approval = (
+            self.instance.requested_clinic and not self.instance.approved_at and data.get("approved_at")
+        )
+        if first_approval:
+            if data.get("role") not in (Profile.Role.VETERINARIAN, Profile.Role.CLINIC_STAFF):
+                self.add_error("role", "Choose a provider role to approve this registration.")
+            clinic = data.get("clinic")
+            if not clinic or clinic.archived_at:
+                self.add_error("clinic", "Assign an active clinic after verifying the requested affiliation.")
+        return data
+
+
+class PendingProviderFilter(admin.SimpleListFilter):
+    title = "provider enrollment"
+    parameter_name = "provider_enrollment"
+
+    def lookups(self, request, model_admin):
+        return [("pending", "Pending review")]
+
+    def queryset(self, request, queryset):
+        if self.value() == "pending":
+            return queryset.filter(profile__approved_at__isnull=True, profile__requested_clinic__gt="")
+        return queryset
+
+
 class ProfileInline(admin.StackedInline):
     model = Profile
+    form = ProfileApprovalForm
     fk_name = "user"
     can_delete = False
-    fields = ("role", "clinic", "approved_at", "approved_by")
-    readonly_fields = ("approved_by",)
+    fields = ("requested_clinic", "role", "clinic", "approved_at", "approved_by")
+    readonly_fields = ("requested_clinic", "approved_by")
 
     def has_add_permission(self, request, obj):
         return request.user.is_superuser
@@ -123,6 +152,10 @@ class AccountChangeForm(UserChangeForm):
 class AccountAdmin(UserAdmin):
     form = AccountChangeForm
     inlines = (ProfileInline,)
+
+    def get_list_filter(self, request):
+        filters = super().get_list_filter(request)
+        return (*filters, PendingProviderFilter) if request.user.is_superuser else filters
 
     def get_inlines(self, request, obj):
         return self.inlines if obj else ()

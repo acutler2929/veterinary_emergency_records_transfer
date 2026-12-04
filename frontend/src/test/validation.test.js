@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { formDefinitions } from '../forms/fields';
 import { normalizeValues, validate } from '../utils/validation';
 
@@ -12,14 +12,14 @@ describe('record input integrity', () => {
     });
     expect(values.phone).toBe('555-0100');
   });
-  it.each(['-1', 'NaN', 'Infinity'])('rejects invalid weight %s', (weight) => {
+  it.each(['-1', '0', '1000', 'NaN', 'Infinity'])('rejects invalid weight %s', (weight) => {
     expect(
       validate(formDefinitions.pet.fields, { weight_lbs: weight }).weight_lbs,
     ).toBeDefined();
   });
-  it('accepts zero and leaves optional weight unknown', () => {
+  it('accepts a measured weight and leaves an empty weight unknown', () => {
     expect(
-      validate(formDefinitions.pet.fields, { weight_lbs: '0' }).weight_lbs,
+      validate(formDefinitions.pet.fields, { weight_lbs: '12.34' }).weight_lbs,
     ).toBeUndefined();
     expect(
       normalizeValues({ weight_lbs: '' }, [
@@ -43,6 +43,15 @@ describe('record input integrity', () => {
         confirm_password: 'abc',
       }).confirm_password,
     ).toBe('Passwords must match.');
+  });
+  it('accepts today as a birth date before local noon', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 3, 8));
+      expect(validate(formDefinitions.pet.fields, { date_of_birth: '2026-12-03' }).date_of_birth).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('requires descriptions for recorded medical findings', () => {
     expect(
@@ -71,7 +80,7 @@ describe('record input integrity', () => {
     const errors = validate(formDefinitions.visit.fields, {});
     expect(errors).toHaveProperty('pet_id');
     expect(errors).toHaveProperty('clinic_id');
-    expect(errors).toHaveProperty('clinician_id');
+    expect(errors).not.toHaveProperty('clinician_id');
     expect(errors).toHaveProperty('status');
     expect(
       validate(formDefinitions.pet.fields, { photo: { type: 'image/svg+xml' } })

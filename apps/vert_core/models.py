@@ -83,6 +83,7 @@ class Profile(Audited):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile')
     role = models.CharField(max_length=20, choices=Role.choices, blank=True, default="", db_default="")
     clinic = models.ForeignKey(Clinic, null=True, blank=True, on_delete=models.PROTECT)
+    requested_clinic = models.CharField(max_length=150, blank=True, default="", db_default="")
     approved_at = models.DateTimeField(null=True, blank=True)
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.PROTECT, related_name="+", db_index=False)

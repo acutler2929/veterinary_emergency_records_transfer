@@ -53,18 +53,20 @@ def search_catalog(request):
 
     query = query.strip()
     entries = _local_matches(query, exact)
-    live_unavailable = False
-    if len(query) >= 2:
-        try:
+    warning = None
+    try:
+        if not query and not exact and len(entries) < 25:
+            live_matches = openfda.suggestions()
+        elif len(query) >= 2:
             live_matches = openfda.search(query, exact)
-            names = {item["name"].casefold() for item in entries}
-            entries.extend(item for item in live_matches if item["name"].casefold() not in names)
-        except openfda.OpenFDAUnavailable:
-            live_unavailable = True
-
-    warning = "Live FDA search is unavailable. You can enter the medication name manually."
-    if live_unavailable and not entries:
-        return JsonResponse({"message": warning}, status=503)
+        else:
+            live_matches = []
+        names = {item["name"].casefold() for item in entries}
+        entries.extend(item for item in live_matches if item["name"].casefold() not in names)
+    except openfda.OpenFDAUnavailable:
+        warning = "Live FDA search is unavailable. You can enter the medication name manually."
+        if not entries:
+            return JsonResponse({"message": warning}, status=503)
 
     results = [
         {
@@ -78,6 +80,6 @@ def search_catalog(request):
         for item in entries[:25]
     ]
     response = {"results": results}
-    if live_unavailable:
+    if warning:
         response["warning"] = warning
     return JsonResponse(response)

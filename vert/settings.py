@@ -34,6 +34,9 @@ def _bool_env(name):
 
 SECRET_KEY = _required_env("SECRET_KEY")
 DEBUG = os.environ.get("DEBUG") in ("True", "true", "1")
+VERT_SEED_DEVELOPMENT_ACCOUNT = _bool_env("VERT_SEED_DEVELOPMENT_ACCOUNT")
+if DEBUG and _bool_env("VERT_CONSOLE_EMAIL"):
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").split(",") if host.strip()]
 
 _HTTPS_ONLY = _bool_env("HTTPS_ONLY")

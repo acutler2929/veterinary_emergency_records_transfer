@@ -54,7 +54,7 @@ export function Login() {
   const fields = [
     {
       name: 'login',
-      label: 'Username',
+      label: auth.loginLabel || 'Username or email',
       required: true,
       autoComplete: 'username',
     },
@@ -93,12 +93,12 @@ export function Login() {
       title="Welcome back"
       description="Sign in to your veterinary provider workspace."
     >
-      {auth.error && <Notice danger>{auth.error}</Notice>}
+      {auth.error && !error && <Notice danger>{auth.error}</Notice>}
       <form noValidate onSubmit={submit}>
         <div ref={summary} tabIndex={-1}>
           {Object.keys(errors).length > 0 && (
             <p role="alert" className="field-error">
-              Enter your username and password.
+              Enter your account identifier and password.
             </p>
           )}
         </div>
@@ -146,10 +146,12 @@ export function Login() {
   );
 }
 export function Register() {
+  const auth = useAuth();
+  if (auth.user) return <Navigate to="/account" replace />;
   return (
     <AuthLayout
       title="Provider registration"
-      description="Enrollment requires an approved clinic association."
+      description="Request an account for your veterinary clinic. An administrator reviews clinic access before approval."
     >
       <RecordForm kind="registration" publicForm />
       <p className="auth-switch">
@@ -164,11 +166,7 @@ export function ForgotPassword() {
       title="Forgot password?"
       description="Request an email link to recover your provider account."
     >
-      <RecordForm kind="recovery" publicForm />
-      <p>
-        The existing Django recovery page is available when your backend is
-        running: <a href="/accounts/password/reset/">Open account recovery</a>.
-      </p>
+      <a className="button full" href="/accounts/password/reset/">Open account recovery</a>
       <p className="auth-switch">
         <Link to="/login">Back to sign in</Link>
       </p>
@@ -178,13 +176,11 @@ export function ForgotPassword() {
 export function ResetPassword() {
   return (
     <AuthLayout
-      title="Choose a new password"
-      description="Recovery links must be single-use and expire."
+      title="Reset your password"
+      description="Open the password reset link from your email, or request a new link."
     >
-      <RecordForm kind="reset" publicForm />
-      <p>
-        <Link to="/forgot-password">Request a new recovery link</Link>
-      </p>
+      <a className="button full" href="/accounts/password/reset/">Request a new recovery link</a>
+      <p className="auth-switch"><Link to="/login">Back to sign in</Link></p>
     </AuthLayout>
   );
 }

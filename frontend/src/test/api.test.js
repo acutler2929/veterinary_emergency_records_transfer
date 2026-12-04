@@ -51,7 +51,7 @@ describe('Django request boundary', () => {
           }),
         ),
     );
-    await expect(request('/verified-test-endpoint/')).rejects.toThrow(
+    await expect(request('/verified-test-endpoint/', { method: 'POST', body: '{}' })).rejects.toThrow(
       'No save was confirmed',
     );
   });
@@ -88,14 +88,28 @@ describe('Django request boundary', () => {
       '/api/frontend/options/',
     ]);
   });
-  it('pending account and audit operations do not issue requests', async () => {
+  it('keeps the pending audit operation off the network', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    for (const operation of ['register', 'recover', 'reset', 'audit']) {
-      await expect(recordsApi[operation]()).rejects.toMatchObject({ pending: true });
-    }
+    await expect(recordsApi.audit()).rejects.toMatchObject({ pending: true });
     expect(fetch).not.toHaveBeenCalled();
-    expect(integrated).toMatchObject({ registration: false, recovery: false, reset: false, audit: false });
+    expect(integrated).toMatchObject({ registration: true, audit: false });
+  });
+  it('starts a CSRF session before posting a provider enrollment request', async () => {
+    const submitted = { name: 'Jamie Smith', email: 'jamie@example.test', clinic_id: 'Test clinic',
+      password: 'Sample-value-2026!', confirm_password: 'Sample-value-2026!' };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({ csrf_token: 'registration-token' }))
+      .mockResolvedValueOnce(response({ confirmed: true, status: 'pending' }, 202));
+    vi.stubGlobal('fetch', fetch);
+    await expect(authApi.register(submitted)).resolves.toMatchObject({ confirmed: true, status: 'pending' });
+    expect(fetch).toHaveBeenNthCalledWith(1, '/api/frontend/session/', expect.anything());
+    expect(fetch).toHaveBeenNthCalledWith(2, '/api/frontend/register/', expect.objectContaining({
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: expect.objectContaining({ 'X-CSRFToken': 'registration-token' }),
+      body: JSON.stringify(submitted),
+    }));
   });
   it('creates, updates and archives records through the Django API', async () => {
     const fetch = vi.fn(async () => response({ id: 42 }));
@@ -126,5 +140,10 @@ describe('Django request boundary', () => {
     }));
     await recordsApi.searchMedications('Catalog product', { exact: true });
     expect(fetch.mock.calls[1][0]).toBe('/api/medications/catalog/?q=Catalog+product&exact=1');
+  });
+  it('can include a catalog warning alongside available results', async () => {
+    const data = { results: [], warning: 'The FDA search is unavailable.' };
+    vi.stubGlobal('fetch', vi.fn(async () => response(data)));
+    await expect(recordsApi.searchMedications('carprofen', { includeStatus: true })).resolves.toEqual(data);
   });
 });

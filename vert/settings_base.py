@@ -78,12 +78,13 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Backend class for authentication using django-allauth
 AUTHENTICATION_BACKENDS = [
-    "allauth.account.auth_backends.AuthenticationBackend",
+    "apps.vert_core.auth_backend.VERTAuthenticationBackend",
     ]
 
 SITE_ID = 1
 
 ACCOUNT_EMAIL_VERIFICATION = "none"
+ACCOUNT_LOGIN_METHODS = {"username", "email"}
 
 LOGIN_URL = "/accounts/login/"
 

@@ -67,7 +67,8 @@ export const formDefinitions = {
         hint: 'Include the unit, such as 3 years. Exact date is preferred when known.',
       }),
       field('weight_lbs', 'Weight (lb)', 'number', false, {
-        min: 0,
+        min: 0.01,
+        max: 999.99,
         step: '0.01',
       }),
       relationship('sex', 'Sex', 'sex', false),
@@ -105,7 +106,7 @@ export const formDefinitions = {
     fields: [
       relationship('pet_id', 'Pet', 'pets'),
       relationship('clinic_id', 'Clinic', 'clinics'),
-      relationship('clinician_id', 'Clinician', 'clinicians'),
+      relationship('clinician_id', 'Clinician', 'clinicians', false),
       relationship('entry_type', 'Entry type', 'entry_types', false),
       field('reason', 'Visit reason'),
       field('occurred_at', 'Visit date and time', 'datetime-local', true, {
@@ -140,39 +141,17 @@ export const formDefinitions = {
   registration: {
     title: 'Provider registration',
     capability: 'registration',
-    saver: 'register',
     fields: [
       field('name', 'Full name', 'text', true, { autoComplete: 'name' }),
       field('email', 'Email', 'email', true, { autoComplete: 'email' }),
-      field('clinic_id', 'Clinic identifier', 'text', true, {
-        hint: 'Clinic membership must be verified by the backend enrollment policy.',
+      field('clinic_id', 'Clinic name or identifier', 'text', true, {
+        hint: 'Enter the clinic you are requesting access to.',
       }),
       field('password', 'Password', 'password', true, {
         autoComplete: 'new-password',
         hint: 'Django will enforce the account password rules.',
       }),
       field('confirm_password', 'Confirm password', 'password', true, {
-        autoComplete: 'new-password',
-      }),
-    ],
-  },
-  recovery: {
-    title: 'Forgot password',
-    capability: 'recovery',
-    saver: 'recover',
-    fields: [
-      field('email', 'Account email', 'email', true, { autoComplete: 'email' }),
-    ],
-  },
-  reset: {
-    title: 'Reset password',
-    capability: 'reset',
-    saver: 'reset',
-    fields: [
-      field('password', 'New password', 'password', true, {
-        autoComplete: 'new-password',
-      }),
-      field('confirm_password', 'Confirm new password', 'password', true, {
         autoComplete: 'new-password',
       }),
     ],

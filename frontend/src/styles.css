@@ -834,7 +834,7 @@ td {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.medication-entry {
+.critical-entry {
   display: block;
   margin: 10px 0;
   font-size: 12px;

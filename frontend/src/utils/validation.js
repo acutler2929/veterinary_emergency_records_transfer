@@ -25,11 +25,14 @@ export function validate(fields, values) {
     if (text === '' || text === null || text === undefined) continue;
     if (field.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text))
       errors[field.name] = 'Enter a valid email address.';
-    if (
-      field.type === 'number' &&
-      (!Number.isFinite(Number(text)) || Number(text) < 0)
-    )
-      errors[field.name] = 'Enter a number of zero or greater.';
+    if (field.type === 'number') {
+      const number = Number(text);
+      const minimum = field.min ?? 0;
+      if (!Number.isFinite(number) || number < minimum)
+        errors[field.name] = `Enter a number of ${minimum} or greater.`;
+      else if (field.max !== undefined && number > field.max)
+        errors[field.name] = `Enter a number of ${field.max} or less.`;
+    }
     if (field.name === 'confirm_password' && value !== values.password)
       errors[field.name] = 'Passwords must match.';
     if (field.type === 'date' || field.type === 'datetime-local') {
@@ -42,8 +45,11 @@ export function validate(fields, values) {
         date.getDate() !== parts[2]
       )
         errors[field.name] = 'Enter a valid date.';
-      else if (field.name === 'date_of_birth' && date > new Date())
-        errors[field.name] = 'Date of birth cannot be in the future.';
+      else if (field.name === 'date_of_birth') {
+        const endOfToday = new Date();
+        endOfToday.setHours(23, 59, 59, 999);
+        if (date > endOfToday) errors[field.name] = 'Date of birth cannot be in the future.';
+      }
     }
     if (
       field.type === 'file' &&

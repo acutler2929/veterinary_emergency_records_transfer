@@ -54,7 +54,12 @@ export function Account() {
           Password recovery
         </Link>
       </Card>
-      {!preview && !role && <Notice>Contact the project administrator to approve your record access.</Notice>}
+      {!preview && auth?.enrollmentStatus === 'pending' && (
+        <Notice>Your provider request is awaiting approval.</Notice>
+      )}
+      {!preview && !role && auth?.enrollmentStatus !== 'pending' && (
+        <Notice>Contact the project administrator to approve your record access.</Notice>
+      )}
     </>
   );
 }

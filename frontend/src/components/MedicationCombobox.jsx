@@ -71,8 +71,14 @@ export default function MedicationCombobox({ inputAttributes, value, onSelect, r
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const results = await searchMedications(query, { signal: controller.signal });
-        if (!controller.signal.aborted) setResponse({ query, results });
+        const result = await searchMedications(query, {
+          signal: controller.signal,
+          includeStatus: true,
+        });
+        if (!controller.signal.aborted) {
+          const { results, warning } = Array.isArray(result) ? { results: result } : result;
+          setResponse({ query, results, warning });
+        }
       } catch (error) {
         if (!controller.signal.aborted) setResponse({ query, error: error.message });
       }
@@ -192,7 +198,12 @@ export default function MedicationCombobox({ inputAttributes, value, onSelect, r
             {currentResponse?.error && (
               <p role="status">Could not load medications. {currentResponse.error}</p>
             )}
-            {currentResponse?.results?.length === 0 && <p role="status">No medications found</p>}
+            {currentResponse?.warning && <p role="status">{currentResponse.warning}</p>}
+            {currentResponse?.results?.length === 0 && (
+              <p role="status">
+                {query.length < 2 ? 'Type at least two characters to search medications.' : 'No medications found'}
+              </p>
+            )}
           </div>
         )}
       </div>

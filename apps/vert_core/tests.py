@@ -96,7 +96,7 @@ class RecordScopeTests(TestCase):
 LEGACY_BASE = [("vert_core", "0010_remove_user_user_permissions")]
 JAKES_TEST_LATEST = [("vert_core", "0012_migrate_legacy_access")]
 GAGE_LATEST = [("vert_core", "0018_health_entry_visit_medication")]
-CURRENT_SCHEMA = [("vert_core", "0020_backfill_verified_record_scope")]
+CURRENT_SCHEMA = [("vert_core", "0021_profile_requested_clinic")]
 
 
 class LegacyMigrationTests(TransactionTestCase):

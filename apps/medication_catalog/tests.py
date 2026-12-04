@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -198,6 +199,36 @@ class CatalogAccessTests(TestCase):
             f"Test {index:02d}" for index in range(1, 26)
         ])
 
+    @patch("apps.medication_catalog.openfda.urlopen")
+    def test_empty_dropdown_loads_signed_fda_suggestions_without_an_import(self, upstream):
+        self.login()
+        self.row.available_in_catalog = False
+        self.row.save(update_fields=["available_in_catalog"])
+        upstream.return_value = BytesIO(json.dumps({"results": [
+            {"term": "Zeta ingredient", "count": 10},
+            {"term": "MSK", "count": 6},
+            {"term": "Alpha ingredient", "count": 3},
+            {"term": "alpha ingredient", "count": 1},
+        ]}).encode())
+
+        for _ in range(2):
+            response = self.client.get(self.search_url, {"q": ""})
+            self.assertEqual(response.status_code, 200)
+            results = response.json()["results"]
+            self.assertEqual([row["name"] for row in results], ["Alpha ingredient", "Zeta ingredient"])
+            for result in results:
+                self.assertNotIn("count", result)
+                self.assertEqual(result["clinical_attention"], "NOT_REVIEWED")
+                selection = resolve_selection(result["id"])
+                self.assertEqual(selection["active_ingredient"], result["name"])
+                self.assertEqual(selection["catalog_source"], "openfda")
+
+        upstream.assert_called_once()
+        query = parse_qs(urlparse(upstream.call_args.args[0]).query)
+        self.assertEqual(query["count"], ["drug.active_ingredients.name.exact"])
+        self.assertEqual(self.client.get(self.search_url, {"q": "a"}).json()["results"], [])
+        upstream.assert_called_once()
+
     def test_admin_preserves_existing_labels_until_a_review_policy_exists(self):
         user = self.login(is_staff=True)
         url = reverse("admin:medication_catalog_medicationcatalog_change", args=[self.row.pk])
@@ -216,10 +247,15 @@ class CatalogAccessTests(TestCase):
     @patch("apps.medication_catalog.openfda.urlopen")
     def test_live_lookup_filters_related_drugs_caches_and_signs_selection(self, upstream):
         self.login()
-        upstream.return_value = BytesIO(json.dumps({"results": [{"drug": [
-            {"brand_name": "Test brand", "active_ingredients": [{"name": "Fictionalin", "dose": {"numerator": "1"}}]},
-            {"brand_name": "Unrelated", "active_ingredients": [{"name": "Other ingredient"}]},
-        ]}]}).encode())
+        upstream.return_value = BytesIO(json.dumps({"results": [
+            None,
+            {"drug": None},
+            {"drug": [
+                None,
+                {"brand_name": "Test brand", "active_ingredients": [None, {"name": "Fictionalin", "dose": {"numerator": "1"}}]},
+                {"brand_name": "Unrelated", "active_ingredients": [{"name": "Other ingredient"}]},
+            ]},
+        ]}).encode())
         for query in ("fictional", "Fictional"):
             result, = self.client.get(self.search_url, {"q": query}).json()["results"]
             self.assertEqual(result["name"], "Test brand")
@@ -241,6 +277,10 @@ class CatalogAccessTests(TestCase):
         self.assertEqual(local_response.status_code, 200)
         self.assertIn("warning", local_response.json())
         self.assertEqual(local_response.json()["results"][0]["name"], self.row.name)
+        default_response = self.client.get(self.search_url)
+        self.assertEqual(default_response.status_code, 200)
+        self.assertIn("warning", default_response.json())
+        self.assertEqual(default_response.json()["results"][0]["name"], self.row.name)
 
     @patch("apps.medication_catalog.openfda.urlopen")
     def test_an_ingredient_can_match_when_the_report_masks_its_brand(self, upstream):

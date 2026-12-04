@@ -31,6 +31,35 @@ function setup(api, {
 }
 
 describe('record save confirmation', () => {
+  it('opens edit fields only after a delayed record has populated the draft', async () => {
+    const user = userEvent.setup();
+    let finishLoad;
+    const pendingOwner = new Promise((resolve) => { finishLoad = resolve; });
+    const saveOwner = vi.fn().mockResolvedValue({ id: 42 });
+    setup({ owner: () => pendingOwner, saveOwner }, { id: 42 });
+
+    expect(screen.queryByLabelText(/^Emergency contact name/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save record' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Check form' })).toBeDisabled();
+    expect(saveOwner).not.toHaveBeenCalled();
+
+    const version = '2026-12-03T15:00:00.123456Z';
+    await act(async () => finishLoad({
+      id: 42, first_name: 'Jamie', last_name: 'Smith', emergency_contact_name: 'Original contact',
+      permissions: { update: true }, updated_at: version,
+    }));
+    const contact = await screen.findByLabelText(/^Emergency contact name/);
+    expect(contact).toHaveValue('Original contact');
+    await user.clear(contact);
+    await user.type(contact, 'New contact');
+    await user.click(screen.getByRole('button', { name: 'Save record' }));
+
+    expect(await screen.findByText('Saved owner detail')).toBeInTheDocument();
+    expect(saveOwner).toHaveBeenCalledWith(expect.objectContaining({
+      first_name: 'Jamie', emergency_contact_name: 'New contact', updated_at: version,
+    }), '42');
+  });
+
   it('navigates only after an actual saved-record response from the service', async () => {
     const user = userEvent.setup();
     const saveOwner = vi.fn().mockResolvedValue({ id: 42 });
@@ -80,6 +109,30 @@ describe('record save confirmation', () => {
 
 
 describe('record relationships and historical values', () => {
+  it('saves a visit with no clinician when the clinic has no choices', async () => {
+    const user = userEvent.setup();
+    const saveVisit = vi.fn().mockResolvedValue({ id: 42 });
+    setup({
+      options: async () => ({
+        pets: [{ id: 1, name: 'Pepper' }],
+        clinics: [{ id: 2, name: 'Test clinic' }],
+        clinicians: [],
+        visit_statuses: [{ value: 'completed', label: 'Completed' }],
+      }),
+      saveVisit,
+    }, { kind: 'visit' });
+
+    await user.selectOptions(await screen.findByLabelText(/^Pet/), '1');
+    await user.selectOptions(screen.getByLabelText(/^Clinic\b/), '2');
+    await user.type(screen.getByLabelText(/^Visit reason/), 'Routine examination');
+    await user.type(screen.getByLabelText(/^Visit date and time/), '2026-12-02T10:00');
+    await user.selectOptions(screen.getByLabelText(/^Visit status/), 'completed');
+    await user.click(screen.getByRole('button', { name: 'Save record' }));
+
+    expect(await screen.findByText('Saved visit detail')).toBeInTheDocument();
+    expect(saveVisit).toHaveBeenCalledWith(expect.objectContaining({ clinician_id: null }), undefined);
+  });
+
   it('requires a clinic when a global administrator can choose multiple clinics', async () => {
     const user = userEvent.setup();
     const saveOwner = vi.fn().mockResolvedValue({ id: 42 });

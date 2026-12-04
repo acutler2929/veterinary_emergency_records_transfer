@@ -1,6 +1,7 @@
 import getpass
 from datetime import datetime, time, timedelta
 from django.conf import settings
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -8,6 +9,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 from apps.vert_core import services
+from apps.vert_core.development import DEVELOPMENT_CLINIC, DEVELOPMENT_USERNAME, development_account_enabled
 from apps.vert_core.models import Clinic, Medication, Owner, Pet, PetOwnership, Profile, Visit
 from apps.vert_core.normalize import normalize_phone
 
@@ -101,10 +103,17 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--password', help='Password for new demo accounts. Asked for when left out.')
+        parser.add_argument('--development-account-only', action='store_true',
+                            help='Create the default veterinarian on an explicitly enabled local development database.')
 
     @transaction.atomic
     def handle(self, *args, **options):
-        if not settings.DEBUG or settings.DATABASES['default'].get('HOST', '') not in ('', 'localhost', '127.0.0.1', '::1', 'db'):
+        is_local = settings.DATABASES['default'].get('HOST', '') in ('', 'localhost', '127.0.0.1', '::1', 'db')
+        if options['development_account_only']:
+            if development_account_enabled():
+                self.seed_development_account()
+            return
+        if not settings.DEBUG or not is_local:
             raise CommandError('seed_demo is for local development and only runs with DEBUG on.')
         Account = get_user_model()
         usernames = [username for username, _ in DEMO_ACCOUNTS]
@@ -130,20 +139,37 @@ class Command(BaseCommand):
                 account = Account.objects.create_user(username, email=email, password=password)
             elif account.email != email:
                 raise CommandError(f'{username} already belongs to an account without the demo marker.')
-            profile, _ = Profile.objects.get_or_create(user=account)
-            profile.role = role
-            if role in (Profile.Role.VETERINARIAN, Profile.Role.CLINIC_STAFF):
-                if profile.clinic_id and profile.clinic_id != clinic.pk:
-                    raise CommandError(f'{username} belongs to a different clinic.')
-                profile.clinic = clinic
-            if role != Profile.Role.PET_OWNER and profile.approved_at is None:
-                profile.approved_at = timezone.now()
-            profile.save()
+            self.assign_demo_role(account, role, clinic)
             accounts[username] = account
             self.stdout.write(f"{'Created' if created else 'Kept'} {username} ({role})")
 
         self.seed_clinical(clinic, clinician=accounts['demo_provider'], accounts=accounts)
         self.stdout.write(self.style.SUCCESS('Demo data is ready.'))
+
+    def seed_development_account(self):
+        account, created = get_user_model().objects.get_or_create(username=DEVELOPMENT_USERNAME, defaults={
+            'email': 'vert@development.vert.test',
+            'password': lambda: make_password('vert'),
+        })
+        if not created:
+            self.stdout.write('Kept existing vert account and permissions.')
+            return
+        clinic, _ = Clinic.objects.get_or_create(name__iexact=DEVELOPMENT_CLINIC, defaults={'name': DEVELOPMENT_CLINIC})
+        if clinic.archived_at:
+            raise CommandError('The VERT Demo Clinic is archived. Review it before enabling the development account.')
+        self.assign_demo_role(account, Profile.Role.VETERINARIAN, clinic)
+        self.stdout.write(self.style.SUCCESS('Created the approved local vert development account.'))
+
+    def assign_demo_role(self, account, role, clinic):
+        profile, _ = Profile.objects.get_or_create(user=account)
+        profile.role = role
+        if role in (Profile.Role.VETERINARIAN, Profile.Role.CLINIC_STAFF):
+            if profile.clinic_id and profile.clinic_id != clinic.pk:
+                raise CommandError(f'{account.username} belongs to a different clinic.')
+            profile.clinic = clinic
+        if role != Profile.Role.PET_OWNER and profile.approved_at is None:
+            profile.approved_at = timezone.now()
+        profile.save()
 
     def seed_clinical(self, clinic, clinician, accounts):
         """Fictional owners, pets, health entries, visits and medications, made through services.py.

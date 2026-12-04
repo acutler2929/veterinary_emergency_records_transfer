@@ -36,6 +36,28 @@ describe('provider navigation and integration states', () => {
     expect(within(critical).getByText('Recorded medicine')).toBeInTheDocument();
     expect(within(critical).queryByText('Not recorded')).not.toBeInTheDocument();
   });
+  it.each([
+    ['unknown', '', 'Not recorded'],
+    ['absent', '', 'Confirmed absence'],
+    ['recorded', 'Prior procedure from referral', 'Prior procedure from referral'],
+  ])('shows completed procedure visits alongside the %s manual finding', async (state, text, label) => {
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({
+      id: 42,
+      name: 'Pepper',
+      critical: { procedures: { state, text } },
+      visits: [
+        { id: 8, entry_type: 'procedure', status: 'completed', reason: 'Procedure record', occurred_at: '2026-12-02' },
+        { id: 9, entry_type: 'procedure', status: 'scheduled', reason: 'Scheduled procedure' },
+        { id: 10, entry_type: 'checkup', status: 'completed', reason: 'Annual exam' },
+      ],
+    });
+    renderApp('/pets/42');
+    const procedures = (await screen.findByRole('heading', { name: 'Recent major procedures' })).parentElement;
+    expect(within(procedures).getByText(`Manual recording: ${label}`)).toBeInTheDocument();
+    expect(within(procedures).getByRole('link', { name: /Procedure record/ })).toHaveAttribute('href', '/visits/8');
+    expect(within(procedures).queryByText('Scheduled procedure')).not.toBeInTheDocument();
+    expect(within(procedures).queryByText('Annual exam')).not.toBeInTheDocument();
+  });
   it('redirects unauthenticated record requests to sign in', async () => {
     renderApp('/pets/42', { user: null });
     expect(
@@ -78,6 +100,24 @@ describe('provider navigation and integration states', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
     expect(localStorage.length).toBe(0);
+  });
+  it('replaces a stale connection error when the login service becomes reachable', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(authApi, 'session')
+      .mockRejectedValueOnce(new Error('Cannot reach Django.'))
+      .mockResolvedValueOnce({ user: null });
+    vi.spyOn(authApi, 'login').mockRejectedValue(new Error('Sign-in failed. Check your account details.'));
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <AuthProvider><App /></AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Cannot reach Django.')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Username/), 'example');
+    await user.type(screen.getByLabelText(/^Password/), 'sample-password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText(/sign-in failed/i)).toBeInTheDocument();
+    expect(screen.queryByText('Cannot reach Django.')).not.toBeInTheDocument();
   });
   it('shows dashboard failures without fake counts and retries the live data request', async () => {
     const user = userEvent.setup();
@@ -219,20 +259,62 @@ describe('provider navigation and integration states', () => {
     await act(async () => {});
     expect(audit).not.toHaveBeenCalled();
   });
-  it.each(['/register', '/forgot-password', '/reset-password'])(
-    'public flow %s cannot claim an unconfirmed save',
-    async (path) => {
+  it.each([
+    ['/forgot-password', 'Open account recovery'],
+    ['/reset-password', 'Request a new recovery link'],
+  ])(
+    'links %s to the Django password recovery form',
+    (path, label) => {
       renderApp(path, { user: null });
-      expect(
-        await screen.findByText('Backend integration pending.'),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole('button', {
-          name: /Register|Send reset link|Reset password/,
-        }),
-      ).toBeDisabled();
+      expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', '/accounts/password/reset/');
     },
   );
+  it('preserves registration fields on a validation error and confirms a retried request', async () => {
+    const user = userEvent.setup();
+    const error = Object.assign(new Error('Check the highlighted fields.'), {
+      errors: { clinic_id: ['Enter the clinic name or identifier.'] },
+    });
+    const register = vi.spyOn(authApi, 'register')
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({
+        confirmed: true,
+        status: 'pending',
+        message: 'Your request will be reviewed before clinic access is granted.',
+      });
+    renderApp('/register', { user: null });
+    const values = {
+      'Full name': 'Jamie Smith',
+      Email: 'jamie@example.test',
+      'Clinic name or identifier': 'Test clinic',
+      Password: 'Sample-value-2026!',
+      'Confirm password': 'Sample-value-2026!',
+    };
+    for (const [label, value] of Object.entries(values)) {
+      await user.type(screen.getByLabelText(new RegExp(`^${label}`), { selector: 'input' }), value);
+    }
+    await user.click(screen.getByRole('button', { name: 'Register' }));
+    expect(await screen.findByText('Enter the clinic name or identifier.')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Full name/)).toHaveValue(values['Full name']);
+    const clinic = screen.getByLabelText(/^Clinic name or identifier/);
+    await user.clear(clinic);
+    await user.type(clinic, 'Test Veterinary Clinic');
+    await user.click(screen.getByRole('button', { name: 'Register' }));
+    expect(await screen.findByText(/request will be reviewed/)).toBeInTheDocument();
+    expect(register).toHaveBeenLastCalledWith({
+      name: values['Full name'], email: values.Email, clinic_id: 'Test Veterinary Clinic',
+      password: values.Password, confirm_password: values['Confirm password'],
+    });
+    expect(screen.getByRole('link', { name: 'Sign in' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Dashboard' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Password', { exact: false })).not.toBeInTheDocument();
+  });
+  it('shows the enrollment status without calling the records API for a pending applicant', async () => {
+    const dashboard = vi.spyOn(recordsApi, 'dashboard');
+    renderApp('/', { enrollmentStatus: 'pending' });
+    expect(await screen.findByText(/provider request is awaiting approval/)).toBeInTheDocument();
+    expect(dashboard).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: 'Create visit' })).not.toBeInTheDocument();
+  });
   it.each([
     '/pets/new',
     '/visits/new',

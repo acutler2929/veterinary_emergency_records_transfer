@@ -13,9 +13,11 @@ pnpm --dir frontend dev
 
 Open [the development app](http://127.0.0.1:5173/login). Vite forwards `/api/` and `/accounts/` to Django at `http://127.0.0.1:8000`. To change the target, copy `frontend/.env.example` to `frontend/.env.local` and edit `DJANGO_DEV_URL`. Use a consistent hostname for browser development so session cookies and CSRF stay on the same origin.
 
-The [API contract](../API.md) covers live capabilities, request payloads, and error responses. The [integration handoff](../BACKEND_INTEGRATION_TODO.md) tracks account enrollment, audit, uploads, and other open decisions.
+The [API contract](../API.md) covers live capabilities, request payloads, and error responses. The [frontend workflow inventory](../FRONTEND_WORKFLOWS.md) lists what each page does and which browser checks cover it.
 
 The client uses Django’s `/api/frontend/` record routes. Edits and archives carry the version returned by the detail page. Medication search uses `/api/medications/catalog/`, and saving a selected result sends its signed catalog ID. The medication form also accepts a manually entered name.
+
+Provider registration submits a request for review. Applicants can sign in using the submitted email to see their review status. Django admin controls assigned clinics and roles. Recovery opens the Django password reset form and uses the server's email settings.
 
 ## Checks
 

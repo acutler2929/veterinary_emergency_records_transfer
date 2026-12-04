@@ -12,7 +12,24 @@ docker compose up --build
 
 Open [VERT on port 8000](http://127.0.0.1:8000). Compose builds React into Django, initializes PostgreSQL with generated credentials, runs the migrations and database grant checks, and starts the web app. PostgreSQL stays on the private Compose network. Its data and credentials use named volumes. Set `VERT_HTTP_PORT` to use another loopback port.
 
-For fictional provider and owner logins, run `docker compose exec web python manage.py seed_demo` in a second terminal and supply a password. The `/preview/` route is available immediately. To restart the app, use `docker compose restart web`. Use `docker compose down` to stop the stack and retain its named volumes. Keep the database and both credential volumes together when backing up the Compose environment.
+Compose creates the approved local **`vert`** veterinarian with password **`vert`** in **VERT Demo Clinic**. Sign in on the React login page to create and manage records for that clinic. Django hashes the password, and subsequent startups preserve the existing account, password, and permissions. The username `vert` is reserved for this development account. Authentication and seeding both require development settings. Set `VERT_DEBUG=False` and `VERT_SEED_DEVELOPMENT_ACCOUNT=False` for an environment that should exclude the default account, and use separate database volumes for deployment.
+
+Create an owner and pet in VERT Demo Clinic before saving a medication as `vert`. To explore a prefilled clinic, run `docker compose exec web python manage.py seed_demo` and supply a password. Use that password with any of these sign-ins.
+
+| Sign-in | Access |
+| --- | --- |
+| `demo_provider` | Approved veterinarian at the fictional Maple Street clinic |
+| `demo_staff` | Approved clinic staff at Maple Street |
+| `demo_admin` | Global app administrator |
+| `demo_owner` and `demo_owner2` | Read-only pet owners with distinct ownership links |
+
+The `/preview/` route is available immediately. Use `docker compose restart web` to restart the app or `docker compose down` to stop the stack and retain its named volumes. Keep the database and both credential volumes together when backing up Compose.
+
+### Approve a provider
+
+Use the React **Provider registration** page to submit a name, email, and requested clinic. The applicant can sign in by email and sees an approval-pending message until a superuser grants access. Create the local superuser with `docker compose exec web python manage.py createsuperuser`, then open [Django admin](http://127.0.0.1:8000/admin/). In **Users**, filter **Provider enrollment** to **Pending review**. Open the applicant, verify their identity and clinic affiliation, select the active clinic and provider role, and set the approval date and time. Save the profile. Django records the approver.
+
+Set `VERT_CONSOLE_EMAIL=True` before starting a disposable development stack to test account recovery with messages in the web container log. Hosted recovery requires an email provider.
 
 ## Run Django and Vite directly
 

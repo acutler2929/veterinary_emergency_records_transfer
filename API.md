@@ -11,14 +11,15 @@ This contract follows the record paths and view names from `database-dev`. The A
 | `GET /api/frontend/session/` | None | `200` session object and CSRF cookie |
 | `POST /api/frontend/login/` | `{"login":"demo_provider","password":"your local test password"}` | `200` authenticated session with rotated CSRF token |
 | `POST /api/frontend/logout/` | `{}` | `200` anonymous session |
+| `POST /api/frontend/register/` | `{"name":"First Last","email":"provider@example.test","clinic_id":"Requested clinic","password":"<password>","confirm_password":"<password>"}` | `202` with `confirmed`, `status: "pending"`, and a review message |
 
 An anonymous session looks like this.
 
 ```json
-{"user":null,"role":null,"permissions":{},"csrf_token":"<token>","login_label":"Username"}
+{"user":null,"role":null,"permissions":{},"csrf_token":"<token>","login_label":"Username or email"}
 ```
 
-The authenticated `user` has `id`, `username`, `name`, `email`, and `role`. The session's `permissions` includes `dashboard_read` and keys such as `owners_read`, `owners_create`, and `owners_edit`. A signed-in account without approved access has a null effective role and empty permissions. An additional allauth step returns `409` with a `continue_url` under `/accounts/`.
+The authenticated `user` has `id`, `username`, `name`, `email`, and `role`. The session's `permissions` includes `dashboard_read` and keys such as `owners_read`, `owners_create`, and `owners_edit`. A signed-in account without approved access has a null effective role and empty permissions. A provider awaiting review also receives `enrollment_status: "pending"`. Registration leaves the applicant signed out and accepts a requested clinic label for review. A superuser assigns the verified clinic and provider role in Django admin. An additional allauth step returns `409` with a `continue_url` under `/accounts/`.
 
 | Effective role | Record scope |
 | --- | --- |
@@ -124,7 +125,7 @@ The detail response includes the record fields, IDs, dates, display status, `act
 
 ## FDA catalog
 
-Authenticated clients can request `GET /api/medications/catalog/?q=search+term`. Add `exact=1` for an exact lookup. Terms with at least two characters can use live openFDA search. A shorter term can return locally imported FDA Green Book entries. A successful response looks like this.
+Authenticated clients can request `GET /api/medications/catalog/?q=search+term`. Add `exact=1` for an exact lookup. Opening the picker with an empty query can return cached openFDA ingredient suggestions alongside imported Green Book rows. Typed terms with at least two characters use live openFDA search. A one-character term only checks imported Green Book rows. A successful response looks like this.
 
 ```json
 {

@@ -15,7 +15,11 @@ from .access import for_request
 def session_data(request):
     access = for_request(request)
     user = None
+    enrollment_status = None
     if request.user.is_authenticated:
+        profile = getattr(request.user, "profile", None)
+        if not access.can_read and profile and profile.requested_clinic:
+            enrollment_status = "pending"
         user = {
             "id": request.user.pk,
             "username": request.user.get_username(),
@@ -23,12 +27,14 @@ def session_data(request):
             "email": request.user.email,
             "role": access.role,
         }
+    login_field = LoginForm(request=request).fields["login"]
     return {
         "user": user,
+        "enrollment_status": enrollment_status,
         "role": access.role,
         "permissions": access.permissions,
         "csrf_token": get_token(request),
-        "login_label": str(LoginForm(request=request).fields["login"].label),
+        "login_label": str(login_field.widget.attrs.get("placeholder") or login_field.label),
     }
 
 

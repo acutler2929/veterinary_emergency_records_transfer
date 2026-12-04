@@ -1,5 +1,5 @@
 x-app: &app
-  image: vert-jakestest:local
+  image: ${VERT_DOCKER_IMAGE:-vert-jakestest:local}
   build: .
 
 x-app-environment: &app-environment
@@ -7,7 +7,8 @@ x-app-environment: &app-environment
   DB_HOST: db
   DB_PORT: '5432'
   DB_SSLMODE: prefer
-  DEBUG: 'True'
+  DEBUG: ${VERT_DEBUG:-True}
+  VERT_SEED_DEVELOPMENT_ACCOUNT: ${VERT_SEED_DEVELOPMENT_ACCOUNT:-True}
   ALLOWED_HOSTS: localhost,127.0.0.1
 
 services:
@@ -41,7 +42,13 @@ services:
     volumes:
       - db-owner:/run/vert-owner:ro
       - db-app:/run/vert-app:ro
-    command: ["sh", "-ec", "python manage.py migrate --settings=vert.settings_owner && python manage.py db_grants --settings=vert.settings_owner"]
+    command:
+      - sh
+      - -ec
+      - |
+        python manage.py migrate --settings=vert.settings_owner
+        python manage.py db_grants --settings=vert.settings_owner
+        python manage.py seed_demo --development-account-only
 
   web:
     <<: *app
@@ -51,6 +58,7 @@ services:
     environment:
       <<: *app-environment
       OPENFDA_API_KEY: ${OPENFDA_API_KEY:-}
+      VERT_CONSOLE_EMAIL: ${VERT_CONSOLE_EMAIL:-False}
     volumes:
       - db-app:/run/vert-app:ro
     ports:

@@ -34,10 +34,10 @@ export function AuthProvider({ children }) {
   }, []);
   async function login(values) {
     await authApi.session();
+    setError('');
     const data = await authApi.login(values);
     if (!data.user) throw new Error('Sign-in was not confirmed by Django.');
     setSession(data);
-    setError('');
   }
   async function logout() {
     await authApi.logout();
@@ -51,7 +51,8 @@ export function AuthProvider({ children }) {
           role: session.role ?? session.user.role,
         },
         permissions: session?.permissions || {},
-        loginLabel: session?.login_label || 'Account identifier',
+        enrollmentStatus: session?.enrollment_status,
+        loginLabel: session?.login_label || 'Username or email',
         loading,
         error,
         login,

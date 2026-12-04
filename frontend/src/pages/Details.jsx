@@ -193,7 +193,7 @@ export function ClinicDetail() {
   );
 }
 
-export function MedicalFinding({ title, finding, children }) {
+export function MedicalFinding({ title, finding, recordingLabel, children }) {
   let stateLabel = 'Not recorded';
   if (finding?.state === 'absent') stateLabel = 'Confirmed absence';
   if (finding?.state === 'recorded')
@@ -203,8 +203,8 @@ export function MedicalFinding({ title, finding, children }) {
       className={`critical-item ${finding?.state === 'recorded' ? 'recorded' : ''}`}
     >
       <h3>{title}</h3>
-      <p>{stateLabel}</p>
-      {finding?.state === 'recorded' && children}
+      <p>{recordingLabel}{stateLabel}</p>
+      {children}
     </section>
   );
 }
@@ -228,6 +228,9 @@ export function PetDetail() {
   const medicationFinding = activeMedications.length
     ? { state: 'recorded', text: pet?.critical?.medications?.text }
     : pet?.critical?.medications;
+  const recentProcedures = (pet?.visits || [])
+    .filter((visit) => visit.entry_type === 'procedure' && visit.status === 'completed')
+    .slice(0, 5);
   const canCreateVisit = pet && can('visits_create');
   const canAddMedication = pet && can('medications_create');
   return (
@@ -321,7 +324,7 @@ export function PetDetail() {
               <RecordLink
                 key={item.id}
                 to={`/medications/${item.id}`}
-                className="medication-entry"
+                className="critical-entry"
               >
                 <strong>{item.name}</strong>
                 <small>{item.directions}</small>
@@ -335,7 +338,16 @@ export function PetDetail() {
           <MedicalFinding
             title="Recent major procedures"
             finding={pet?.critical?.procedures}
-          />
+            recordingLabel={recentProcedures.length > 0 ? 'Manual recording: ' : ''}
+          >
+            {recentProcedures.length > 0 && <p>Completed procedure visits</p>}
+            {recentProcedures.map((visit) => (
+              <RecordLink key={visit.id} to={`/visits/${visit.id}`} className="critical-entry">
+                <strong>{visit.reason || visit.presenting_concern || 'Procedure'}</strong>
+                {' · '}<DateValue value={visit.occurred_at} />
+              </RecordLink>
+            ))}
+          </MedicalFinding>
         </div>
       </Card>
       <div className="detail-grid">

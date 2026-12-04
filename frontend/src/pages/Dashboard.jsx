@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import useResource from '../hooks/useResource';
 import { lookupText, ownerLabel, petLabel, petOwner } from '../utils/labels';
@@ -7,6 +8,7 @@ import {
   DateValue,
   EmptyState,
   Icon,
+  Notice,
   PageHeading,
   RecordLink,
   ResourceState,
@@ -21,6 +23,20 @@ const actions = [
 ];
 
 export default function Dashboard() {
+  const auth = useAuth();
+  const { preview } = useWorkspace();
+  if (!preview && auth?.enrollmentStatus === 'pending') {
+    return (
+      <>
+        <PageHeading title="Dashboard" description="Welcome to VERT" />
+        <Notice>Your provider request is awaiting approval. Contact your clinic administrator about your access.</Notice>
+      </>
+    );
+  }
+  return <RecordsDashboard />;
+}
+
+function RecordsDashboard() {
   const { api, can, preview } = useWorkspace();
   const resource = useResource(api.dashboard);
   const [query, setQuery] = useState('');

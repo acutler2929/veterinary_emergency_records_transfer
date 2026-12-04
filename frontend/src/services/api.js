@@ -53,7 +53,9 @@ export async function request(path, options = {}) {
   }
   if (!isJson || !data)
     throw new ApiError(
-      'Django returned an unexpected response. No save was confirmed.',
+      !options.method || options.method === 'GET'
+        ? 'Django returned an unexpected response. Try again in a moment.'
+        : 'Django returned an unexpected response. No save was confirmed.',
       502,
     );
   if (data.csrf_token) csrfToken = data.csrf_token;
@@ -67,6 +69,13 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify(values),
     }),
+  async register(values) {
+    await authApi.session();
+    return request('/api/frontend/register/', {
+      method: 'POST',
+      body: JSON.stringify(values),
+    });
+  },
   logout: () =>
     request('/api/frontend/logout/', { method: 'POST', body: '{}' }),
 };
@@ -127,16 +136,13 @@ export const recordsApi = {
   medication: (id) => request(recordPath('medications', id)),
   saveMedication: save('medications'),
   archiveMedication: archive('medications'),
-  searchMedications: (query, { signal, exact = false } = {}) => {
+  searchMedications: (query, { signal, exact = false, includeStatus = false } = {}) => {
     const params = new URLSearchParams({ q: query });
     if (exact) params.set('exact', '1');
     return request(`/api/medications/catalog/?${params}`, { signal })
-      .then(({ results }) => results);
+      .then((data) => includeStatus ? data : data.results);
   },
   options: () => request(recordPath('options')),
-  register: (_values) => pending('provider enrollment'),
-  recover: (_values) => pending('requesting a password reset from this form'),
-  reset: (_values) => pending('validating and using this reset link'),
   audit: () => pending('reviewing audit history'),
 };
 
@@ -147,8 +153,6 @@ export const integrated = {
   clinics: true,
   visits: true,
   medications: true,
-  registration: false,
-  recovery: false,
-  reset: false,
+  registration: true,
   audit: false,
 };

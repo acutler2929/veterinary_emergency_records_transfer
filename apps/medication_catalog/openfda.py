@@ -12,6 +12,7 @@ from django.core.cache import cache
 
 
 ENDPOINT = "https://api.fda.gov/animalandveterinary/event.json"
+SUGGESTIONS_CACHE_KEY = "vert:openfda:suggestions:v1"
 
 
 class OpenFDAUnavailable(Exception):
@@ -34,14 +35,34 @@ def _matches(value, words, exact=False):
     return all(any(word.startswith(term) for word in candidate) for term in words)
 
 
+def _entry(name, ingredient):
+    key = (name.casefold(), ingredient.casefold())
+    reference = hashlib.sha256("\0".join(key).encode()).hexdigest()
+    return {
+        "name": name,
+        "active_ingredient": ingredient,
+        "fda_application_number": "",
+        "catalog_source": "openfda",
+        "catalog_reference": reference,
+    }
+
+
 def _products(reports, words, exact):
     products = {}
     for report in reports:
-        for drug in report.get("drug", []):
+        if not isinstance(report, dict) or not isinstance(report.get("drug"), list):
+            continue
+        for drug in report["drug"]:
+            if not isinstance(drug, dict):
+                continue
             brand = _reported_name(drug.get("brand_name"))
-            ingredients = list(dict.fromkeys(filter(None, (
-                _reported_name(item.get("name")) for item in drug.get("active_ingredients", []) or []
-            ))))
+            raw_ingredients = drug.get("active_ingredients")
+            if not isinstance(raw_ingredients, list):
+                raw_ingredients = []
+            ingredients = list(dict.fromkeys(
+                name for item in raw_ingredients
+                if isinstance(item, dict) and (name := _reported_name(item.get("name")))
+            ))
             matching_ingredients = [name for name in ingredients if _matches(name, words, exact)]
             if brand and (_matches(brand, words, exact) or (matching_ingredients and not exact)):
                 candidates = [(brand, ", ".join(ingredients)[:255])]
@@ -49,15 +70,48 @@ def _products(reports, words, exact):
                 candidates = [(name, name) for name in matching_ingredients]
             for name, ingredient in candidates:
                 key = (name.casefold(), ingredient.casefold())
-                reference = hashlib.sha256("\0".join(key).encode()).hexdigest()
-                products.setdefault(key, {
-                    "name": name,
-                    "active_ingredient": ingredient,
-                    "fda_application_number": "",
-                    "catalog_source": "openfda",
-                    "catalog_reference": reference,
-                })
+                if key not in products:
+                    products[key] = _entry(name, ingredient)
     return sorted(products.values(), key=lambda item: item["name"].casefold())[:25]
+
+
+def _results(params):
+    api_key = getattr(settings, "OPENFDA_API_KEY", "")
+    if api_key:
+        params = {**params, "api_key": api_key}
+    try:
+        with urlopen(f"{ENDPOINT}?{urlencode(params)}", timeout=4) as response:
+            body = response.read(2_000_001)
+        if len(body) > 2_000_000:
+            raise OpenFDAUnavailable
+        payload = json.loads(body)
+        results = payload["results"]
+        if not isinstance(results, list):
+            raise OpenFDAUnavailable
+        return results
+    except HTTPError as error:
+        if error.code != 404:
+            raise OpenFDAUnavailable from None
+        return []
+    except (URLError, OSError, AttributeError, KeyError, TypeError, ValueError):
+        raise OpenFDAUnavailable from None
+
+
+def suggestions():
+    cached = cache.get(SUGGESTIONS_CACHE_KEY)
+    if cached is not None:
+        return cached
+
+    # The FDA masks many trade names. Use disclosed ingredient names and sort
+    # them alphabetically without displaying adverse-event counts or rankings.
+    rows = _results({"count": "drug.active_ingredients.name.exact", "limit": 40})
+    names = {}
+    for row in rows:
+        if isinstance(row, dict) and (name := _reported_name(row.get("term"))):
+            names.setdefault(name.casefold(), name)
+    products = [_entry(names[key], names[key]) for key in sorted(names)[:25]]
+    cache.set(SUGGESTIONS_CACHE_KEY, products, timeout=6 * 60 * 60)
+    return products
 
 
 def search(query, exact=False):
@@ -72,26 +126,10 @@ def search(query, exact=False):
 
     # Search the upstream text index, then check each product individually.
     # A matching report can contain other drugs that did not match the search.
-    params = {
+    reports = _results({
         "search": f"(drug.brand_name:{token}* OR drug.active_ingredients.name:{token}*)",
         "limit": 30,
-    }
-    api_key = getattr(settings, "OPENFDA_API_KEY", "")
-    if api_key:
-        params["api_key"] = api_key
-    try:
-        with urlopen(f"{ENDPOINT}?{urlencode(params)}", timeout=4) as response:
-            body = response.read(2_000_001)
-        if len(body) > 2_000_000:
-            raise OpenFDAUnavailable
-        payload = json.loads(body)
-        products = _products(payload["results"], words, exact)
-    except HTTPError as error:
-        if error.code != 404:
-            raise OpenFDAUnavailable from None
-        products = []
-    except (URLError, OSError, AttributeError, KeyError, TypeError, ValueError):
-        raise OpenFDAUnavailable from None
-
+    })
+    products = _products(reports, words, exact)
     cache.set(key, products, timeout=600)
     return products
