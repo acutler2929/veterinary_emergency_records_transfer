@@ -66,21 +66,40 @@ test('PostgreSQL provider workflow persists records and grants the linked owner 
   await page.getByLabel(/^Owner\b/).selectOption(ownerId);
   await page.getByLabel('Pet name').fill(petName);
   await page.getByLabel('Species').selectOption('dog');
+  await page.getByLabel('Sex', { exact: true }).selectOption('female');
+  await page.getByLabel('Reproductive status').selectOption('spayed');
   const petId = await save(page, 'pets');
+  await page.reload();
+  await expect(page.getByText('Spayed', { exact: true })).toBeVisible();
 
   const options = await (await page.request.get('/api/frontend/options/')).json();
-  await page.goto(`/visits/new?pet_id=${petId}`);
-  await page.getByLabel(/^Pet\b/).selectOption(petId);
-  await page.getByLabel(/^Clinic\b/).selectOption(String(options.clinics[0].id));
-  await page.getByLabel(/^Clinician\b/).selectOption(String(options.clinicians[0].id));
+  const before = await (await page.request.get('/api/frontend/dashboard/')).json();
+  await page.goto('/visits/new');
+  const petSearch = page.getByRole('combobox', { name: 'Pet', exact: true });
+  await petSearch.fill(ownerId);
+  await page.getByRole('option', { name: new RegExp(petName) }).click();
+  const clinic = page.getByLabel('Clinic', { exact: true });
+  const clinician = page.getByLabel('Clinician', { exact: true });
+  await expect(clinic).toHaveValue(options.visit_assignment.clinic_name);
+  await expect(clinician).toHaveValue(options.visit_assignment.clinician_name);
+  await expect(clinic).not.toBeEditable();
+  await expect(clinician).not.toBeEditable();
   await page.getByLabel('Entry type').selectOption('checkup');
-  await page.getByLabel('Visit date and time').fill('2026-01-05T10:30');
-  await page.getByLabel('Visit status').selectOption('completed');
+  const future = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  await page.getByLabel('Visit date and time').fill(`${future}T10:30`);
+  await page.getByLabel('Visit status').selectOption('scheduled');
   await page.getByLabel('Presenting concern').fill('Integration checkup');
   await page.getByLabel('Examination findings').fill('Fictional exam findings');
   const visitId = await save(page, 'visits');
   await page.reload();
   await expect(page.getByText('Fictional exam findings', { exact: true })).toBeVisible();
+  const visit = await (await page.request.get(`/api/frontend/visits/${visitId}/`)).json();
+  expect(visit).toMatchObject({
+    pet_id: Number(petId), clinic_id: options.visit_assignment.clinic_id,
+    clinician_id: options.visit_assignment.clinician_id,
+  });
+  const after = await (await page.request.get('/api/frontend/dashboard/')).json();
+  expect(after.upcoming_visit_count).toBe(before.upcoming_visit_count + 1);
 
   await page.goto(`/medications/new?pet_id=${petId}`);
   await page.getByLabel(/^Pet\b/).selectOption(petId);
@@ -127,4 +146,18 @@ test('PostgreSQL provider workflow persists records and grants the linked owner 
   } finally {
     await ownerBrowser.close();
   }
+
+  const recentSection = (browserPage) => browserPage.locator('section').filter({
+    has: browserPage.getByRole('heading', { name: 'Recent patient records', exact: true }),
+  });
+  await page.goto('/');
+  await expect(recentSection(page).getByRole('link', { name: new RegExp(petName) })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await signIn(page, 'demo_staff');
+  await expect(recentSection(page).getByText('No recent records available')).toBeVisible();
+  await expect(recentSection(page).getByRole('link', { name: new RegExp(petName) })).toHaveCount(0);
+  expect(await page.evaluate((name) => Object.values(localStorage).some((value) => value.includes(name)), petName)).toBe(false);
+  await page.goto('/visits');
+  await expect(page.getByRole('link', { name: `View ${petName}` })).toHaveAttribute('href', `/visits/${visitId}`);
 });

@@ -109,28 +109,117 @@ describe('record save confirmation', () => {
 
 
 describe('record relationships and historical values', () => {
-  it('saves a visit with no clinician when the clinic has no choices', async () => {
+  const visitAssignment = {
+    clinic_id: 2,
+    clinic_name: 'Test clinic',
+    clinician_id: 5,
+    clinician_name: 'Test clinician',
+  };
+  const visitPets = [
+    { id: 11, name: 'Pepper', owner_id: 101, owner_last_name: 'Smith', microchip_id: 'FICT0001' },
+    { id: 12, name: 'Fern', owner_id: 102, owner_last_name: 'Rivera', microchip_id: 'FICT0002' },
+  ];
+  const visitOptions = {
+    pets: visitPets,
+    visit_assignment: visitAssignment,
+    visit_statuses: [{ value: 'completed', label: 'Completed' }],
+  };
+
+  it.each([
+    ['MR1', 'pEpPeR'],
+    ['MR2', '  pepper  '],
+  ])('%s preserves pet matches for an equivalent query', async (_id, followUp) => {
+    const user = userEvent.setup();
+    setup({ options: async () => visitOptions }, { kind: 'visit' });
+    const pet = await screen.findByRole('combobox', { name: 'Pet' });
+    const matches = async (query) => {
+      await user.clear(pet);
+      await user.type(pet, query);
+      const list = await screen.findByRole('listbox', { name: 'Pets' });
+      return within(list).getAllByRole('option').map((option) => option.textContent);
+    };
+    const source = await matches('pepper');
+    expect(source).toHaveLength(1);
+    expect(source[0]).toContain('Pepper');
+    expect(await matches(followUp)).toEqual(source);
+  });
+
+  it('saves only a selected pet and displays the assigned clinic and clinician as read-only', async () => {
     const user = userEvent.setup();
     const saveVisit = vi.fn().mockResolvedValue({ id: 42 });
     setup({
-      options: async () => ({
-        pets: [{ id: 1, name: 'Pepper' }],
-        clinics: [{ id: 2, name: 'Test clinic' }],
-        clinicians: [],
-        visit_statuses: [{ value: 'completed', label: 'Completed' }],
-      }),
+      options: async () => visitOptions,
       saveVisit,
     }, { kind: 'visit' });
 
-    await user.selectOptions(await screen.findByLabelText(/^Pet/), '1');
-    await user.selectOptions(screen.getByLabelText(/^Clinic\b/), '2');
+    const pet = await screen.findByRole('combobox', { name: 'Pet' });
+    const clinic = screen.getByRole('textbox', { name: 'Clinic' });
+    const clinician = screen.getByRole('textbox', { name: 'Clinician' });
+    expect(clinic).toHaveValue('Test clinic');
+    expect(clinician).toHaveValue('Test clinician');
+    expect(clinic).toHaveAttribute('readonly');
+    expect(clinician).toHaveAttribute('readonly');
+    await user.type(pet, '101');
+    await user.click(await screen.findByRole('option', { name: /Pepper/ }));
+    await user.clear(pet);
+    await user.type(pet, 'Unlisted patient');
+    expect(await screen.findByText('No pets found')).toBeVisible();
     await user.type(screen.getByLabelText(/^Visit reason/), 'Routine examination');
     await user.type(screen.getByLabelText(/^Visit date and time/), '2026-12-02T10:00');
     await user.selectOptions(screen.getByLabelText(/^Visit status/), 'completed');
-    await user.click(screen.getByRole('button', { name: 'Save record' }));
+    const save = screen.getByRole('button', { name: 'Save record' });
+    await user.click(save);
+    expect(saveVisit).not.toHaveBeenCalled();
+
+    await user.clear(pet);
+    await user.type(pet, 'FICT0002');
+    await user.click(await screen.findByRole('option', { name: /Fern/ }));
+    await user.click(save);
 
     expect(await screen.findByText('Saved visit detail')).toBeInTheDocument();
-    expect(saveVisit).toHaveBeenCalledWith(expect.objectContaining({ clinician_id: null }), undefined);
+    expect(saveVisit).toHaveBeenCalledWith(expect.objectContaining({ pet_id: '12' }), undefined);
+    expect(saveVisit.mock.calls[0][0]).not.toHaveProperty('clinic_id');
+    expect(saveVisit.mock.calls[0][0]).not.toHaveProperty('clinician_id');
+  });
+
+  it('blocks visit creation when the authenticated assignment is unavailable', async () => {
+    const saveVisit = vi.fn();
+    setup({
+      options: async () => ({ ...visitOptions, visit_assignment: null }),
+      saveVisit,
+    }, { kind: 'visit' });
+    await screen.findByRole('combobox', { name: 'Pet' });
+    expect(screen.getByRole('button', { name: 'Save record' })).toBeDisabled();
+    expect(saveVisit).not.toHaveBeenCalled();
+  });
+
+  it('MR5 swaps sex-specific status choices and keeps shared choices', async () => {
+    const user = userEvent.setup();
+    const choices = (values) => values.map((label) => ({ value: label.toLowerCase(), label }));
+    setup({ options: async () => ({
+      sex: choices(['Male', 'Female', 'Unknown']),
+      reproductive_statuses: choices(['Intact', 'Neutered', 'Spayed', 'Unknown']),
+    }) }, { kind: 'pet' });
+    const sex = await screen.findByRole('combobox', { name: 'Sex' });
+    const reproductive = screen.getByRole('combobox', { name: 'Reproductive status' });
+    const available = () => within(reproductive).getAllByRole('option')
+      .filter((option) => option.value).map((option) => option.textContent);
+
+    expect(available()).toEqual(['Intact', 'Unknown']);
+    await user.selectOptions(sex, 'male');
+    const male = available();
+    expect(male).toEqual(['Intact', 'Neutered', 'Unknown']);
+    await user.selectOptions(reproductive, 'neutered');
+    await user.selectOptions(sex, 'female');
+    const female = available();
+    expect(female.filter((choice) => !male.includes(choice))).toEqual(['Spayed']);
+    expect(male.filter((choice) => !female.includes(choice))).toEqual(['Neutered']);
+    expect(female.filter((choice) => male.includes(choice))).toEqual(['Intact', 'Unknown']);
+    expect(reproductive).toHaveValue('');
+    await user.selectOptions(reproductive, 'intact');
+    await user.selectOptions(sex, 'unknown');
+    expect(available()).toEqual(['Intact', 'Unknown']);
+    expect(reproductive).toHaveValue('intact');
   });
 
   it('requires a clinic when a global administrator can choose multiple clinics', async () => {

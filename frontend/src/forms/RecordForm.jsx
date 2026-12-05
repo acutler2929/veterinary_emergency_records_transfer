@@ -13,7 +13,7 @@ import {
   ResourceState,
 } from '../components/ui';
 import { formDefinitions } from './fields';
-import { normalizeValues, validate } from '../utils/validation';
+import { normalizeValues, validReproductiveStatus, validate } from '../utils/validation';
 import { ownerLabel, petLabel } from '../utils/labels';
 
 const noRecord = async () => null;
@@ -91,6 +91,11 @@ export default function RecordForm({ kind, publicForm = false }) {
   }, [resource.data, definition.fields]);
   // Keep edit controls hidden until the current response has populated the draft.
   const draftReady = !id || Boolean(resource.data && draftRecord === resource.data);
+  const creatingVisit = kind === 'visit' && !id;
+  const visitAssignment = options.data?.visit_assignment;
+  const chooseVisitClinic = Boolean(creatingVisit && visitAssignment && visitAssignment.clinic_id == null &&
+    options.data.clinics?.length > 1);
+  const hasVisitAssignment = visitAssignment?.clinic_id != null || chooseVisitClinic;
   const allowed =
     publicForm ||
     (id
@@ -101,22 +106,41 @@ export default function RecordForm({ kind, publicForm = false }) {
     allowed &&
     !preview &&
     (!publicForm || !auth?.loading) &&
+    (!creatingVisit || hasVisitAssignment) &&
     draftReady &&
     !options.loading &&
     !options.error;
   const needsOwnerClinic = !id && !preview && auth?.permissions?.clinics_edit === true &&
     (options.data?.clinics?.length ?? 0) > 1;
+  const recordedStatus = kind === 'pet' && draftRecord?.reproductive_status;
+  const historicalStatus = recordedStatus === values.reproductive_status &&
+    values.sex === draftRecord?.sex && !validReproductiveStatus(values.sex, recordedStatus);
   const visibleFields = definition.fields.filter((field) => {
     if (kind === 'owner' && field.name === 'clinic_id') return needsOwnerClinic;
     return !field.when || field.when(values);
+  }).map((field) => {
+    if (kind === 'visit' && (
+      (field.name === 'clinic_id' && !chooseVisitClinic) ||
+      field.name === 'clinician_id' || (id && field.name === 'pet_id')
+    )) return { ...field, type: 'text', required: false, source: null, readOnly: true, hint: 'Read only' };
+    if (field.name === 'reproductive_status' && historicalStatus) {
+      return { ...field, recordedLabel: `${draftRecord.reproductive_status_label || recordedStatus} (historical value)` };
+    }
+    return field;
   });
+  const editableFields = visibleFields.filter((field) => !field.readOnly);
+  const visitLabels = {
+    pet_id: resource.data?.pet_name,
+    clinic_id: id ? resource.data?.clinic_name : visitAssignment?.clinic_name,
+    clinician_id: id ? resource.data?.clinician_name : visitAssignment?.clinician_name,
+  };
   function fieldOptions(field) {
     let choices = field.options || options.data?.[field.source] || [];
     if (field.source === 'visits' && values.pet_id) {
       choices = choices.filter((item) => !item.pet_id || String(item.pet_id) === String(values.pet_id));
     }
-    if (field.source === 'clinicians' && values.clinic_id) {
-      choices = choices.filter((item) => !item.clinic_id || String(item.clinic_id) === String(values.clinic_id));
+    if (field.name === 'reproductive_status') {
+      choices = choices.filter((item) => validReproductiveStatus(values.sex, item.value));
     }
     return choices.map((item) => {
       if (field.source === 'owners') return { ...item, label: ownerLabel(item) };
@@ -129,7 +153,9 @@ export default function RecordForm({ kind, publicForm = false }) {
     setValues((current) => {
       const next = { ...current, [name]: value };
       if (kind === 'medication' && name === 'pet_id' && value !== current.pet_id) next.visit_id = '';
-      if (kind === 'visit' && name === 'clinic_id' && value !== current.clinic_id) next.clinician_id = '';
+      if (kind === 'pet' && name === 'sex' && !validReproductiveStatus(value, current.reproductive_status)) {
+        next.reproductive_status = '';
+      }
       if (kind === 'pet' && name === 'microchip_id' && value.trim()) next.microchip_status = 'yes';
       for (const field of definition.fields) {
         if (field.type === 'checkbox' && field.when && !field.when(next))
@@ -137,21 +163,26 @@ export default function RecordForm({ kind, publicForm = false }) {
       }
       return next;
     });
-    setErrors((current) => ({ ...current, [name]: '' }));
+    setErrors((current) => ({
+      ...current,
+      [name]: '',
+      ...(kind === 'pet' && name === 'sex' ? { reproductive_status: '' } : {}),
+    }));
     setMessage('');
     setValid(false);
   }
   function check() {
-    const nextErrors = validate(visibleFields, values);
+    const nextErrors = validate(editableFields, values);
     if (kind === 'owner' && needsOwnerClinic && !values.clinic_id) nextErrors.clinic_id = 'Choose the clinic responsible for this owner.';
     if (kind === 'visit' && !preview && !values.reason?.trim() && !values.presenting_concern?.trim()) nextErrors.reason = 'Enter a visit reason or presenting concern.';
     if (kind === 'pet' && values.is_birth_date_estimated && !values.date_of_birth) nextErrors.is_birth_date_estimated = 'Enter the estimated birth date.';
-    for (const field of visibleFields) {
+    for (const field of editableFields) {
+      if (field.name === 'reproductive_status' && historicalStatus) continue;
       const choices = field.options || options.data?.[field.source];
       if (
-        field.type === 'select' &&
+        (field.type === 'select' || field.type === 'pet') &&
         values[field.name] &&
-        choices &&
+        (field.type === 'pet' || choices) &&
         !fieldOptions(field).some(
           (item) =>
             String(item.value ?? item.id) === String(values[field.name]),
@@ -179,10 +210,11 @@ export default function RecordForm({ kind, publicForm = false }) {
     setSaving(true);
     setValid(false);
     try {
-      const payload = normalizeValues(values, visibleFields);
+      const payload = normalizeValues(values, editableFields);
       if (resource.data?.updated_at) payload.updated_at = resource.data.updated_at;
       if (kind === 'pet') {
         delete payload.photo;
+        if (historicalStatus) delete payload.reproductive_status;
         if ('adopted' in payload && values.adopted == null) payload.adopted = null;
       }
       if (kind === 'medication' && catalogId) payload.catalog_id = catalogId;
@@ -255,6 +287,9 @@ export default function RecordForm({ kind, publicForm = false }) {
         resource.data && !draftReady ? { ...resource, loading: true } : resource
       } />}
       <ResourceState resource={options} />
+      {creatingVisit && !preview && allowed && options.data && !hasVisitAssignment && (
+        <Notice>Visit creation requires an approved, active clinic assignment.</Notice>
+      )}
       {!publicForm && draftReady && !allowed && integrated[definition.capability] && (
         <Notice>You do not have permission to save this record.</Notice>
       )}
@@ -284,13 +319,12 @@ export default function RecordForm({ kind, publicForm = false }) {
                 field={{
                   ...field,
                   disabled:
-                    (field.source && !options.data?.[field.source]?.length) ||
-                    (!preview && id && (
-                      (kind === 'visit' && ['pet_id', 'clinic_id'].includes(field.name)) ||
-                      (kind === 'medication' && field.name === 'pet_id')
-                    )),
+                    (field.source && (field.type === 'pet'
+                      ? options.loading || Boolean(options.error)
+                      : !options.data?.[field.source]?.length)) ||
+                    (!preview && id && kind === 'medication' && field.name === 'pet_id'),
                 }}
-                value={values[field.name]}
+                value={field.readOnly ? visitLabels[field.name] : values[field.name]}
                 error={errors[field.name]}
                 onChange={update}
                 options={fieldOptions(field)}

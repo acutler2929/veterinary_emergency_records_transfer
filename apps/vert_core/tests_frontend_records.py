@@ -63,7 +63,7 @@ class FrontendRecordTests(TestCase):
         response = self.json_write("post", "pets/", {
             "owner_id": str(owner["id"]), "name": "Pepper", "species": "dog", "adopted": True,
             "weight_lbs": "24.50", "age": "About 4 years", "sex": "female",
-            "reproductive_status": "neutered", "microchip_id": "12345abcde",
+            "reproductive_status": "spayed", "microchip_id": "12345abcde",
             "critical": {
                 "allergies": {"state": "recorded", "text": "Pollen\nDust"},
                 "chronic_conditions": {"state": "unknown"},
@@ -81,6 +81,7 @@ class FrontendRecordTests(TestCase):
         self.assertEqual(owner["email"], "pat@example.test")
         self.assertEqual(pet["microchip_status"], "yes")
         self.assertEqual(pet["microchip_id"], "12345ABCDE")
+        self.assertEqual(pet["reproductive_status_label"], "Spayed")
         self.assertIsNone(pet["date_of_birth"])
         self.assertEqual(pet["critical"]["allergies"]["text"], "Pollen\nDust")
         self.assertTrue(PetOwnership.objects.get(pet_id=pet["id"], owner_id=owner["id"]).is_primary)
@@ -131,6 +132,7 @@ class FrontendRecordTests(TestCase):
         refreshed = fresh.get(f"{API}pets/{pet['id']}/").json()
         self.assertEqual(refreshed["medications"][0]["id"], medication["id"])
         self.assertEqual(refreshed["weight_lbs"], "24.50")
+        self.assertEqual(refreshed["reproductive_status"], "spayed")
         detail = fresh.get(f"{API}visits/{visit['id']}/").json()
         self.assertEqual(detail["diagnostic_results"], "Reviewed")
         self.assertEqual(detail["brought_in_by_id"], owner["id"])
@@ -139,6 +141,8 @@ class FrontendRecordTests(TestCase):
         self.assertEqual([p["id"] for p in dashboard["patients"]], [pet["id"]])
         self.assertEqual([o["id"] for o in dashboard["owners"]], [owner["id"]])
         self.assertEqual([v["id"] for v in dashboard["upcoming_visits"]], [scheduled.json()["id"]])
+        self.assertEqual(dashboard["upcoming_visit_count"], 1)
+        self.assertEqual(dashboard["recent_record_count"], 1)
         self.assertEqual([p["id"] for p in dashboard["recent_records"]], [pet["id"]])
         self.assertEqual(dashboard["recent_records"][0]["record_kind"], "medication")
         self.assertEqual(dashboard["recent_records"][0]["record_id"], medication["id"])

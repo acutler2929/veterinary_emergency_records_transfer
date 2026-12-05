@@ -61,6 +61,8 @@ A pet create request requires `owner_id`, `name`, and `species`. The primary own
 
 Optional fields include `breed`, `sex`, `date_of_birth` (`YYYY-MM-DD`), `is_birth_date_estimated`, `age`, `weight_lbs`, `adopted` (boolean or null for dogs), `reproductive_status`, `color_markings`, `microchip_status`, `microchip_id`, `notes`, and `critical`. A supplied microchip ID is normalized to uppercase and requires 9–15 letters or digits.
 
+`reproductive_status` accepts `intact` or `unknown` for any sex, `neutered` for `male`, and `spayed` for `female`. An unchanged historical sex and status pair can stay on an existing record during an unrelated edit.
+
 ```json
 {
   "owner_id": 42,
@@ -85,13 +87,11 @@ An administrator can create a clinic with `name` plus optional `address` and `ph
 
 ### Visits
 
-A visit create request requires `pet_id`, `clinic_id`, an ISO 8601 `occurred_at` timestamp with a time zone, and `reason` or a nonempty `presenting_concern`. When present, `clinician_id` must refer to an approved veterinarian at that clinic. `brought_in_by_id` can refer to an active associated owner. `entry_type` supports `visit`, `checkup`, and `procedure`. Statuses are `scheduled`, `checked_in`, `in_progress`, `completed`, and `cancelled`.
+A visit create request requires `pet_id`, an ISO 8601 `occurred_at` timestamp with a time zone, and `reason` or a nonempty `presenting_concern`. The server assigns a provider's approved active clinic and the signed-in account as clinician and author. A supplied provider `clinic_id` or `clinician_id` must match the server assignment. An authorized administrator can select the pet's active managing clinic, with automatic assignment when one active clinic exists. `brought_in_by_id` can refer to an active associated owner. `entry_type` supports `visit`, `checkup`, and `procedure`. Statuses are `scheduled`, `checked_in`, `in_progress`, `completed`, and `cancelled`.
 
 ```json
 {
   "pet_id": 43,
-  "clinic_id": 7,
-  "clinician_id": 17,
   "occurred_at": "2026-12-02T13:30:00-05:00",
   "entry_type": "checkup",
   "status": "completed",
@@ -104,7 +104,7 @@ A visit create request requires `pet_id`, `clinic_id`, an ISO 8601 `occurred_at`
 }
 ```
 
-Other writable fields are `result`, `pre_visit_notes`, `presenting_concern`, and `notes`. Visit details include encounter and clinical fields, pet, clinic, and clinician display names, `author`, version, permissions, and associated medications. The response includes `brought_in_by_id` when that owner is visible to the requester. The pet and clinic are fixed after creation.
+Other writable fields are `result`, `pre_visit_notes`, `presenting_concern`, and `notes`. Visit details include encounter and clinical fields, pet, clinic, and clinician display names, `author`, version, permissions, and associated medications. The response includes `brought_in_by_id` when that owner is visible to the requester. The pet, clinic, clinician, and original author are fixed after creation. Provider visit lists and details require access to both the visit's clinic and its patient.
 
 ### Medications
 
@@ -120,8 +120,8 @@ The detail response includes the record fields, IDs, dates, display status, `act
 
 | Request | Successful `200` response |
 | --- | --- |
-| `GET /api/frontend/dashboard/` | `{"patients":[],"recent_records":[],"upcoming_visits":[],"owners":[]}` with only scoped records. Up to five recent items include a patient summary and `record_kind`, `record_id`, `record_label`, and `last_record_at` for the most recent relevant change. `latest_clinical_activity` is null or `{type,id,name,date}` for the most recently updated past medical visit or visible medication. Upcoming visits are scheduled future encounters. |
-| `GET /api/frontend/options/` | `owners`, `pets`, `clinics`, `clinicians`, and `visits` contain scoped relationship choices with `id` and display fields. `species`, `sex`, `reproductive_statuses`, `microchip_statuses`, `health_states`, `entry_types`, `visit_statuses`, and `medication_statuses` contain `{value,label}` choices. |
+| `GET /api/frontend/dashboard/` | `patients`, `recent_records`, `upcoming_visits`, and `owners` contain only scoped records. `upcoming_visit_count` counts future scheduled, checked-in, and in-progress visits. `recent_record_count` counts distinct visible patients whose profile, visit, or medication changed in the last 30 days. Up to five personal `recent_records` include their patient summary and `record_kind`, `record_id`, `record_label`, and `last_record_at` for the signed-in user's newest attributable change within the same period. The audit fields track the creator and latest editor. `latest_clinical_activity` is null or `{type,id,name,date}` for that user's newest attributable visit or medication change. |
+| `GET /api/frontend/options/` | `owners`, `pets`, `clinics`, `clinicians`, and `visits` contain scoped relationship choices with `id` and display fields. `visit_assignment` contains `clinic_id`, `clinic_name`, `clinician_id`, and `clinician_name` when a visit can be created. Its clinic fields are null when an administrator must choose an active clinic. The entire assignment is null when no active authorized clinic or write access is available. `species`, `sex`, `reproductive_statuses`, `microchip_statuses`, `health_states`, `entry_types`, `visit_statuses`, and `medication_statuses` contain `{value,label}` choices. |
 
 ## FDA catalog
 

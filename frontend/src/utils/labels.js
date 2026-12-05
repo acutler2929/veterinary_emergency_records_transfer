@@ -36,6 +36,7 @@ export function lookupText(record, owner = petOwner(record)) {
     record.last_name,
     record.pet_name,
     record.owner_name,
+    record.owner_id,
     record.email,
     record.phone,
     record.microchip_id,

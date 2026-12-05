@@ -109,10 +109,11 @@ describe('shared branding and identification', () => {
   });
 
   it('shows a legacy name intact when editing, with separate fields left empty', async () => {
-    vi.spyOn(recordsApi, 'owner').mockResolvedValue({ id: 19, name: 'Mary Ann Smith' });
+    vi.spyOn(recordsApi, 'owner').mockResolvedValue({ id: 19, name: 'Mary Ann Smith', permissions: { update: true } });
+    vi.spyOn(recordsApi, 'options').mockResolvedValue({ clinics: [{ id: 1, name: 'Fictional clinic' }] });
     render(<TestApp path="/owners/19/edit" />);
     await screen.findByText(/Existing owner name: Mary Ann Smith/);
-    expect(screen.getByLabelText(/First name/)).toHaveValue('');
+    expect(await screen.findByLabelText(/First name/)).toHaveValue('');
     expect(screen.getByLabelText(/Last name/)).toHaveValue('');
   });
 });

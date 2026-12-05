@@ -60,7 +60,10 @@ const pet = {
   owner_first_name: owner.first_name,
   owner_last_name: owner.last_name,
   owner_phone: owner.phone,
-  sex: 'Female',
+  sex: 'female',
+  sex_label: 'Female',
+  reproductive_status: 'spayed',
+  reproductive_status_label: 'Spayed',
   color_markings: 'Tan and white',
   microchip_id: null,
   notes: 'Fictional record for interface review. Do not use for treatment.',
@@ -94,6 +97,8 @@ const secondPet = {
   permissions: {},
 };
 const pets = [pet, secondPet];
+const upcomingVisits = [visit];
+const recentRecords = [pet];
 owner.pets = pets;
 function detail(item, id) {
   if (!item || item.id !== id)
@@ -108,8 +113,10 @@ function readOnly() {
 export const sampleApi = {
   dashboard: async () => ({
     patients: pets,
-    upcoming_visits: [visit],
-    recent_records: [pet],
+    upcoming_visits: upcomingVisits,
+    upcoming_visit_count: upcomingVisits.length,
+    recent_records: recentRecords,
+    recent_record_count: recentRecords.length,
     owners: [owner],
   }),
   owners: async () => [owner],
@@ -129,13 +136,21 @@ export const sampleApi = {
     owners: [owner],
     pets,
     clinics: [clinic],
+    visit_assignment: {
+      clinic_id: clinic.id, clinic_name: clinic.name,
+      clinician_id: visit.clinician_id, clinician_name: visit.clinician_name,
+    },
     visits: [{ id: visit.id, name: 'Sample encounter' }],
     clinicians: [],
     visit_statuses: [],
     medication_statuses: [],
     // Fictional preview choices only; live choices still require the backend.
     species: [{ value: 'Dog', label: 'Dog' }, { value: 'Cat', label: 'Cat' }],
-    sex: [],
+    sex: [{ value: 'male', label: 'Male' }, { value: 'female', label: 'Female' }, { value: 'unknown', label: 'Unknown' }],
+    reproductive_statuses: [
+      { value: 'intact', label: 'Intact' }, { value: 'neutered', label: 'Neutered' },
+      { value: 'spayed', label: 'Spayed' }, { value: 'unknown', label: 'Unknown' },
+    ],
   }),
   saveOwner: readOnly,
   savePet: readOnly,

@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { formatPhone } from '../utils/phone';
 import AttachmentPicker from './AttachmentPicker';
 import MedicationCombobox from './MedicationCombobox';
+import PetCombobox from './PetCombobox';
 
 const paths = {
   dashboard: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -115,9 +117,23 @@ export function ResourceState({ resource }) {
     </Notice>
   );
 }
+function formatPhoneInput(input) {
+  const raw = input.value;
+  const formatted = formatPhone(raw);
+  if (formatted === raw) return formatted;
+
+  // Keep the cursor next to the same digit when punctuation is added or removed.
+  const digitsBeforeCaret = raw.slice(0, input.selectionStart).replace(/\D/g, '').length;
+  const previousDigit = [...formatted.matchAll(/\d/g)][digitsBeforeCaret - 1];
+  const caret = previousDigit ? previousDigit.index + 1 : 0;
+  input.value = formatted;
+  input.setSelectionRange(caret, caret);
+  return formatted;
+}
+
 export function Field({ field, value, error, onChange, options = [], recordedAttention }) {
   const { name, label, type = 'text', required, hint } = field;
-  // Share the field ID and error info with the medication picker.
+  // Share the field ID and error info with the search pickers.
   const inputAttributes = {
     id: name,
     name,
@@ -129,9 +145,12 @@ export function Field({ field, value, error, onChange, options = [], recordedAtt
     ...inputAttributes,
     ...(type === 'checkbox'
       ? { checked: value === true }
-      : { value: value ?? '' }),
-    onChange: (event) =>
-      onChange(name, type === 'checkbox' ? event.target.checked : event.target.value),
+      : { value: type === 'tel' ? formatPhone(value) : (value ?? '') }),
+    onChange: (event) => {
+      const input = event.currentTarget;
+      if (type === 'tel') onChange(name, formatPhoneInput(input));
+      else onChange(name, type === 'checkbox' ? input.checked : input.value);
+    },
   };
   return (
     <div className={`field ${field.wide ? 'wide' : ''} ${type === 'checkbox' ? 'checkbox-field' : ''}`}>
@@ -148,6 +167,13 @@ export function Field({ field, value, error, onChange, options = [], recordedAtt
           recordedAttention={recordedAttention}
           onSelect={(medicationName, catalogId) => onChange(name, medicationName, catalogId)}
         />
+      ) : type === 'pet' ? (
+        <PetCombobox
+          inputAttributes={{ ...inputAttributes, disabled: field.disabled }}
+          pets={options}
+          value={value}
+          onSelect={(petId) => onChange(name, petId)}
+        />
       ) : type === 'select' ? (
         <select {...props} disabled={field.disabled}>
           <option value="">
@@ -158,7 +184,7 @@ export function Field({ field, value, error, onChange, options = [], recordedAtt
               (item) => String(item.value ?? item.id) === String(value),
             ) && (
               <option value={value} disabled>
-                {value} (recorded value; choices pending)
+                {field.recordedLabel || `${value} (recorded value; choices pending)`}
               </option>
             )}
           {options.map((item) => (
@@ -185,6 +211,7 @@ export function Field({ field, value, error, onChange, options = [], recordedAtt
           max={field.max}
           step={field.step}
           disabled={field.disabled}
+          readOnly={field.readOnly}
         />
       )}
       <small id={`${name}-help`}>

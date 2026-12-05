@@ -144,6 +144,22 @@ describe('provider navigation and integration states', () => {
     expect(activity).toHaveTextContent('Pepper');
     expect(activity).toHaveAttribute('href', '/visits/55');
   });
+  it('uses clinic totals even when the dashboard lists are shorter or personal', async () => {
+    vi.spyOn(recordsApi, 'dashboard').mockResolvedValue({
+      patients: [],
+      upcoming_visits: [],
+      upcoming_visit_count: 8,
+      recent_records: [],
+      recent_record_count: 12,
+    });
+    renderApp('/');
+    const upcoming = (await screen.findAllByText('Upcoming visits', { exact: true }))
+      .find((element) => element.tagName === 'P');
+    expect(within(upcoming.parentElement).getByText('8')).toBeInTheDocument();
+    const recent = screen.getByText('Recent records', { exact: true });
+    expect(within(recent.parentElement).getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('No recent records available')).toBeInTheDocument();
+  });
   it('keeps pet owner history readable and hides provider and archive actions', async () => {
     vi.spyOn(recordsApi, 'pet').mockResolvedValue({
       id: 42, name: 'Pepper', permissions: { update: false, archive: false },

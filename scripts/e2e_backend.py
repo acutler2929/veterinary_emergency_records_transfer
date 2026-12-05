@@ -23,7 +23,8 @@ def main():
     }]}]}
     body = json.dumps(report).encode()
     with patch("apps.medication_catalog.openfda.urlopen", side_effect=lambda *args, **kwargs: BytesIO(body)):
-        call_command("runserver", "127.0.0.1:8000", use_reloader=False)
+        port = os.environ.get("VERT_E2E_DJANGO_PORT", "8000")
+        call_command("runserver", f"127.0.0.1:{port}", use_reloader=False)
 
 
 if __name__ == "__main__":

@@ -891,13 +891,13 @@ td {
   align-items: center;
   gap: 8px;
 }
-.medication-combobox {
+.record-combobox {
   position: relative;
 }
-.medication-combobox input {
+.record-combobox input {
   padding-right: 34px;
 }
-.medication-chevron {
+.record-combobox-chevron {
   position: absolute;
   right: 12px;
   top: 50%;
@@ -906,7 +906,7 @@ td {
   pointer-events: none;
 }
 /* Put the results over the form so opening the list doesn't push other fields down. */
-.medication-options {
+.record-combobox-options {
   position: absolute;
   z-index: 2;
   top: calc(100% + 5px);
@@ -919,21 +919,21 @@ td {
   overflow-y: auto;
   font-size: 14px;
 }
-.medication-options ul {
+.record-combobox-options ul {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.medication-options li {
+.record-combobox-options li {
   cursor: pointer;
   padding: 10px 12px;
 }
-.medication-options li:hover,
-.medication-options [aria-selected='true'] {
+.record-combobox-options li:hover,
+.record-combobox-options [aria-selected='true'] {
   background: #e9f4f3;
   color: var(--dark-teal);
 }
-.medication-options p {
+.record-combobox-options p {
   color: var(--muted);
   margin: 0;
   padding: 10px 12px;

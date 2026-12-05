@@ -351,16 +351,22 @@ def write_visit(request, body, row):
         values[key] = shapes.choice(body, key)
     if row is None:
         values["pet"] = shapes.related(body, "pet_id", access.records(request, Pet))
-        values["clinic"] = shapes.related(body, "clinic_id", access.records(request, Clinic))
-        clinic_id, pet_id = values["clinic"].pk, values["pet"].pk
+        assignment = access.for_request(request)
+        if assignment.is_admin:
+            values["clinic"] = clinic_for_new_record(request, body)
+        else:
+            if body.get("clinic_id") is not None:
+                fixed_association(body, "clinic_id", assignment.clinic_id)
+            values["clinic"] = shapes.related({"clinic_id": assignment.clinic_id}, "clinic_id", assignment.clinics())
+        if body.get("clinician_id") is not None:
+            fixed_association(body, "clinician_id", request.user.pk)
+        values["clinician"] = request.user
+        pet_id = values["pet"].pk
     else:
         fixed_association(body, "pet_id", row.pet_id)
         fixed_association(body, "clinic_id", row.clinic_id)
-        clinic_id, pet_id = row.clinic_id, row.pet_id
-    if "clinician_id" in body:
-        values["clinician"] = None if body["clinician_id"] is None else shapes.related(
-            body, "clinician_id", shapes.clinicians(request).filter(profile__clinic_id=clinic_id),
-        )
+        fixed_association(body, "clinician_id", row.clinician_id)
+        pet_id = row.pet_id
     if "brought_in_by_id" in body:
         owners = access.records(request, Owner).filter(ownerships__pet_id=pet_id, ownerships__archived_at__isnull=True)
         values["brought_in_by"] = None if body["brought_in_by_id"] is None else shapes.related(body, "brought_in_by_id", owners)
@@ -487,6 +493,9 @@ def clinic(request, pk):
 @endpoint("visits", "GET", "POST")
 def visits(request):
     if request.method == "POST":
+        assignment = access.for_request(request)
+        if assignment.is_admin and not assignment.clinics().exists():
+            return message(403, "An active clinic is required to create a visit.")
         return save(request, write_visit, VISIT_NAMES, visit_response)
     rows = shapes.visit_rows(access.records(request, Visit)).order_by("-occurred_at", "-pk")
     return JsonResponse([{**shapes.visit_item(row), **shapes.audit_fields(request, row, "visits")} for row in rows], safe=False)

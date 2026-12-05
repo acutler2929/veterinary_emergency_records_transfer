@@ -104,9 +104,11 @@ export const formDefinitions = {
     saver: 'saveVisit',
     detailPath: '/visits/',
     fields: [
-      relationship('pet_id', 'Pet', 'pets'),
+      field('pet_id', 'Pet', 'pet', true, {
+        source: 'pets', hint: 'Search by pet or owner name, patient ID, owner ID, phone number, or microchip ID.',
+      }),
       relationship('clinic_id', 'Clinic', 'clinics'),
-      relationship('clinician_id', 'Clinician', 'clinicians', false),
+      field('clinician_id', 'Clinician'),
       relationship('entry_type', 'Entry type', 'entry_types', false),
       field('reason', 'Visit reason'),
       field('occurred_at', 'Visit date and time', 'datetime-local', true, {

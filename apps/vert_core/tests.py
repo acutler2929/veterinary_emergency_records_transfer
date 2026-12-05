@@ -96,7 +96,8 @@ class RecordScopeTests(TestCase):
 LEGACY_BASE = [("vert_core", "0010_remove_user_user_permissions")]
 JAKES_TEST_LATEST = [("vert_core", "0012_migrate_legacy_access")]
 GAGE_LATEST = [("vert_core", "0018_health_entry_visit_medication")]
-CURRENT_SCHEMA = [("vert_core", "0021_profile_requested_clinic")]
+PRE_SPAYED = [("vert_core", "0021_profile_requested_clinic")]
+CURRENT_SCHEMA = [("vert_core", "0022_pet_spayed_reproductive_status")]
 
 
 class LegacyMigrationTests(TransactionTestCase):
@@ -115,6 +116,19 @@ class LegacyMigrationTests(TransactionTestCase):
         executor = MigrationExecutor(connection)
         executor.migrate(target)
         return executor.loader.project_state(target).apps
+
+    def test_spayed_migration_keeps_historical_reproductive_status_values(self):
+        previous = self.migrate(PRE_SPAYED)
+        pets = previous.get_model("vert_core", "Pet").objects
+        historical = pets.create(
+            name="Fictional historical patient", species="cat", sex="female", reproductive_status="neutered",
+        )
+        current = self.migrate(CURRENT_SCHEMA)
+        pets = current.get_model("vert_core", "Pet").objects
+        preserved = pets.get(pk=historical.pk)
+        self.assertEqual((preserved.sex, preserved.reproductive_status), ("female", "neutered"))
+        spayed = pets.create(name="Fictional new patient", species="cat", sex="female", reproductive_status="spayed")
+        self.assertEqual(pets.get(pk=spayed.pk).get_reproductive_status_display(), "Spayed")
 
     def test_shared_baseline_role_text_does_not_approve_legacy_accounts(self):
         legacy = self.migrate(LEGACY_BASE)

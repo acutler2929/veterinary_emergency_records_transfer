@@ -133,7 +133,7 @@ export default function MedicationCombobox({ inputAttributes, value, onSelect, r
 
   return (
     <div className="medication-control">
-      <div className="medication-combobox">
+      <div className="record-combobox">
         <input
           {...inputAttributes}
           type="text"
@@ -163,11 +163,11 @@ export default function MedicationCombobox({ inputAttributes, value, onSelect, r
           onKeyDown={handleKeyDown}
           onBlur={close}
         />
-        <svg className="medication-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+        <svg className="record-combobox-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
           <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
         </svg>
         {popup && (
-          <div className="medication-options">
+          <div className="record-combobox-options">
             {/* Keep focus in the input so clicking a result can finish before the list closes. */}
             <ul
               id={listId}

@@ -374,11 +374,16 @@ class Command(BaseCommand):
         chipped = rng.random() < info["chip"]
         if chipped:
             self.chip_count += 1
+        name = rng.choice(info["names"])
+        breed = rng.choice(info["breeds"])
+        sex = rng.choice(["male", "female"])
+        if kind in ("dog", "cat") and rng.random() < 0.8:
+            reproductive_status = "neutered" if sex == "male" else "spayed"
+        else:
+            reproductive_status = rng.choice(["intact", "unknown"])
         pet = services.create_pet(
-            primary_owner=owners[0], actor=vet, name=rng.choice(info["names"]), species=kind, date_of_birth=born,
-            breed=rng.choice(info["breeds"]), sex=rng.choice(["male", "female"]),
-            reproductive_status=("neutered" if kind in ("dog", "cat") and rng.random() < 0.8
-                                 else rng.choice(["intact", "unknown"])),
+            primary_owner=owners[0], actor=vet, name=name, species=kind, date_of_birth=born,
+            breed=breed, sex=sex, reproductive_status=reproductive_status,
             is_birth_date_estimated=rng.random() < 0.25,
             weight_lbs=Decimal(f"{rng.uniform(*info['weight']):.2f}"), color_markings=rng.choice(info["colors"]),
             microchip_status="yes" if chipped else "no",

@@ -5,7 +5,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db.models import OuterRef, Prefetch, Subquery
+from django.db.models import Case, OuterRef, Prefetch, Q, Subquery, When
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 from . import access
@@ -14,6 +14,7 @@ from .normalize import normalize_phone
 
 OPEN_STATUSES = ("scheduled", "checked_in", "in_progress")
 RECENT_RECORD_LIMIT = 5
+RECENT_RECORD_DAYS = 30
 PROCEDURE_LIMIT = 5
 AGE_PATTERN = re.compile(r"(\d+)\s+(year|month|week)s?", re.IGNORECASE)
 # Keys a detail response returns. A form may send them back; they are ignored, never saved.
@@ -240,49 +241,67 @@ def medication_detail(request, medication):
 #whole responses
 def dashboard(request):
     now = timezone.now()
+    cutoff = now - datetime.timedelta(days=RECENT_RECORD_DAYS)
     pets = access.records(request, Pet)
     visits = access.records(request, Visit)
     medications = access.records(request, Medication)
     patient_summaries = {pet.pk: pet_item(pet) for pet in with_primary_owner(request, pets).order_by("name", "pk")}
     upcoming = visit_rows(visits).filter(status__in=OPEN_STATUSES, occurred_at__gte=now).order_by("occurred_at", "pk")
-    last_visit = visits.filter(pet_id=OuterRef("pk"), occurred_at__lte=now).exclude(
-        status__in=(Visit.Status.SCHEDULED, Visit.Status.CANCELLED),
-    ).order_by("-updated_at", "-pk")
-    last_medication = medications.filter(pet_id=OuterRef("pk")).order_by("-updated_at", "-pk")
+    upcoming_visits = [visit_item(visit) for visit in upcoming]
+    recent_count = pets.filter(
+        Q(updated_at__gt=cutoff)
+        | Q(pk__in=visits.filter(updated_at__gt=cutoff).values("pet_id"))
+        | Q(pk__in=medications.filter(updated_at__gt=cutoff).values("pet_id")),
+    ).count()
+    return {
+        "patients": list(patient_summaries.values()),
+        "upcoming_visits": upcoming_visits,
+        "upcoming_visit_count": len(upcoming_visits),
+        "recent_record_count": recent_count,
+        "recent_records": personal_recent_records(request, pets, visits, medications, patient_summaries, cutoff),
+        "owners": [owner_item(owner) for owner in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
+    }
+
+
+def personal_recent_records(request, pets, visits, medications, summaries, cutoff):
+    # The current audit fields can attribute creation and the latest edit independently.
+    activity_at = Case(When(updated_by=request.user, then="updated_at"), When(created_by=request.user, then="created_at"))
+    last_visit = visits.filter(pet_id=OuterRef("pk")).annotate(activity_at=activity_at).filter(
+        activity_at__gt=cutoff,
+    ).order_by("-activity_at", "-pk")
+    last_medication = medications.filter(pet_id=OuterRef("pk")).annotate(activity_at=activity_at).filter(
+        activity_at__gt=cutoff,
+    ).order_by("-activity_at", "-pk")
     recent = pets.annotate(
+        last_pet_at=activity_at,
         last_visit_id=Subquery(last_visit.values("pk")[:1]),
-        last_visit_at=Subquery(last_visit.values("updated_at")[:1]),
+        last_visit_at=Subquery(last_visit.values("activity_at")[:1]),
         last_medication_id=Subquery(last_medication.values("pk")[:1]),
-        last_medication_at=Subquery(last_medication.values("updated_at")[:1]),
+        last_medication_at=Subquery(last_medication.values("activity_at")[:1]),
     ).annotate(last_record_at=Greatest(
-        "updated_at", Coalesce("last_visit_at", "updated_at"), Coalesce("last_medication_at", "updated_at"),
-    )).order_by("-last_record_at", "-pk")[:RECENT_RECORD_LIMIT]
+        Coalesce("last_pet_at", cutoff), Coalesce("last_visit_at", cutoff), Coalesce("last_medication_at", cutoff),
+    )).filter(last_record_at__gt=cutoff).order_by("-last_record_at", "-pk")[:RECENT_RECORD_LIMIT]
     recent = list(recent)
     recent_visits = visits.in_bulk([pet.last_visit_id for pet in recent if pet.last_visit_id])
     recent_medications = medications.in_bulk([pet.last_medication_id for pet in recent if pet.last_medication_id])
-    return {
-        "patients": list(patient_summaries.values()),
-        "upcoming_visits": [visit_item(visit) for visit in upcoming],
-        "recent_records": [
-            latest_update(pet, patient_summaries[pet.pk], recent_visits.get(pet.last_visit_id), recent_medications.get(pet.last_medication_id))
-            for pet in recent if pet.pk in patient_summaries
-        ],
-        "owners": [owner_item(owner) for owner in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
-    }
+    return [
+        latest_update(pet, summaries[pet.pk], recent_visits.get(pet.last_visit_id), recent_medications.get(pet.last_medication_id))
+        for pet in recent if pet.pk in summaries
+    ]
 
 
 def latest_update(pet, summary, visit, medication):
     activity = None
     activity_updated = None
-    if medication and (not visit or medication.updated_at >= visit.updated_at):
+    if medication and (not visit or pet.last_medication_at >= pet.last_visit_at):
         activity = {
             "type": "medication", "id": medication.pk, "name": medication.name,
-            "date": day(medication.started_on) or when(medication.updated_at),
+            "date": day(medication.started_on) or when(pet.last_medication_at),
         }
-        activity_updated = medication.updated_at
+        activity_updated = pet.last_medication_at
     elif visit:
         activity = {"type": "visit", "id": visit.pk, "name": visit.reason, "date": when(visit.occurred_at)}
-        activity_updated = visit.updated_at
+        activity_updated = pet.last_visit_at
     record = activity if activity_updated == pet.last_record_at else {"type": "pet", "id": pet.pk, "name": pet.name}
     return {
         **summary, "latest_clinical_activity": activity, "last_record_at": when(pet.last_record_at),
@@ -291,7 +310,7 @@ def latest_update(pet, summary, visit, medication):
 
 
 def clinicians(request):
-    """Active accounts with an approved veterinarian profile: the only valid visit clinicians."""
+    """Active, approved veterinarians in clinics visible to the requester."""
     accounts = get_user_model().objects.filter(
         is_active=True, profile__role=Profile.Role.VETERINARIAN, profile__approved_at__lte=timezone.now(),
         profile__clinic__in=access.records(request, Clinic),
@@ -299,11 +318,23 @@ def clinicians(request):
     return accounts.select_related("profile") if access.can_write(request, "visits") else accounts.none()
 
 def options(request):
+    assignment = access.for_request(request)
+    clinics = list(assignment.clinics().order_by("name", "pk"))
+    visit_assignment = None
+    if assignment.can_write and clinics:
+        clinic = clinics[0] if len(clinics) == 1 else None
+        visit_assignment = {
+            "clinic_id": clinic.pk if clinic else None,
+            "clinic_name": clinic.name if clinic else None,
+            "clinician_id": request.user.pk,
+            "clinician_name": person(request.user),
+        }
     visits = access.records(request, Visit).select_related("pet").order_by("-occurred_at", "-pk")
     return {
         "owners": [owner_item(o) for o in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
         "pets": [pet_item(p) for p in with_primary_owner(request, access.records(request, Pet)).order_by("name", "pk")],
-        "clinics": [{"id": c.pk, "name": c.name} for c in access.records(request, Clinic).order_by("name", "pk")],
+        "clinics": [{"id": c.pk, "name": c.name} for c in clinics],
+        "visit_assignment": visit_assignment,
         "clinicians": [{"id": a.pk, "name": person(a), "clinic_id": a.profile.clinic_id} for a in clinicians(request).order_by("pk")],
         "visits": [{"id": v.pk, "pet_id": v.pet_id, "name": f"{v.pet.name} · {v.reason}"} for v in visits],
         "species": choices(Pet.Species), "sex": choices(Pet.Sex),

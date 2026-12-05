@@ -42,6 +42,48 @@ async function archive(page, resource, id, label) {
   expect((await page.request.get(`/api/frontend/${resource}/${id}/`)).status()).toBe(404);
 }
 
+test('phone formatting, Backspace, and validation preserve saved domestic and international numbers', async ({ page }) => {
+  await signIn(page, 'vert', 'vert');
+  await page.goto('/owners/new');
+  await page.getByLabel('First name').fill('Fictional');
+  await page.getByLabel('Last name').fill(`Phone-${randomUUID().slice(0, 8)}`);
+  const phone = page.getByRole('textbox', { name: 'Phone', exact: true });
+  const emergency = page.getByRole('textbox', { name: 'Emergency contact phone' });
+  await phone.pressSequentially('2695550100');
+  await expect(phone).toHaveValue('(269) 555-0100');
+  await phone.evaluate((input) => input.setSelectionRange(6, 6));
+  await phone.press('Backspace');
+  await expect(phone).toHaveValue('(269) 555-0100');
+  expect(await phone.evaluate((input) => input.selectionStart)).toBe(4);
+  await phone.press('Backspace');
+  await expect(phone).toHaveValue('(265) 550-100');
+
+  await phone.fill('26955501009');
+  await expect(phone).toHaveValue('26955501009');
+  await emergency.pressSequentially('+44 20 7946 0958');
+  await expect(emergency).toHaveValue('+44 20 7946 0958');
+  const rejected = page.waitForResponse((response) =>
+    response.url().endsWith('/api/frontend/owners/') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Save record', exact: true }).click();
+  expect((await rejected).status()).toBe(400);
+  await expect(page.getByText(/Enter a 10-digit US number/)).toBeVisible();
+  await expect(phone).toHaveValue('26955501009');
+
+  await phone.fill('2695550100');
+  const id = await save(page, 'owners');
+  await page.reload();
+  await expect(page.getByText('+12695550100', { exact: true })).toBeVisible();
+  await expect(page.getByText('+442079460958', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Edit owner', exact: true }).click();
+  await expect(phone).toHaveValue('+1 (269) 555-0100');
+  await expect(emergency).toHaveValue('+442079460958');
+  await emergency.fill('+39 02 123456');
+  expect(await save(page, 'owners')).toBe(id);
+  const persisted = await page.request.get(`/api/frontend/owners/${id}/`);
+  expect(persisted.status()).toBe(200);
+  expect(await persisted.json()).toMatchObject({ phone: '+12695550100', emergency_contact_phone: '+3902123456' });
+});
+
 test('approved development vet edits clinical records, selects real FDA results and archives records', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -85,8 +127,11 @@ test('approved development vet edits clinical records, selects real FDA results 
   await expect(page.getByRole('link', { name: 'Edit clinic', exact: true })).toHaveCount(0);
 
   await page.goto(`/visits/new?pet_id=${pet}`);
-  await page.getByLabel(/^Clinic\b/).selectOption(String(choices.clinics[0].id));
-  await page.getByLabel(/^Clinician\b/).selectOption(String(choices.clinicians[0].id));
+  await expect(page.getByRole('combobox', { name: 'Pet', exact: true })).toHaveValue(/Compose browser pet/);
+  await expect(page.getByLabel('Clinic', { exact: true })).toHaveValue(choices.visit_assignment.clinic_name);
+  await expect(page.getByLabel('Clinician', { exact: true })).toHaveValue(choices.visit_assignment.clinician_name);
+  await expect(page.getByLabel('Clinic', { exact: true })).not.toBeEditable();
+  await expect(page.getByLabel('Clinician', { exact: true })).not.toBeEditable();
   await page.getByLabel('Entry type').selectOption('checkup');
   await page.getByLabel('Visit date and time').fill('2026-01-05T10:30');
   await page.getByLabel('Visit status').selectOption('completed');
@@ -156,7 +201,7 @@ test('approved development vet edits clinical records, selects real FDA results 
   expect(await save(page, 'pets')).toBe(archivePet);
   expect((await (await page.request.get(`/api/frontend/pets/${archivePet}/`)).json()).owner_id).toBe(Number(owner));
   await page.goto(`/visits/new?pet_id=${archivePet}`);
-  await page.getByLabel(/^Clinic\b/).selectOption(String(choices.clinics[0].id));
+  await expect(page.getByRole('combobox', { name: 'Pet', exact: true })).toHaveValue(/Procedure fixture/);
   await page.getByLabel('Entry type').selectOption('procedure');
   await page.getByLabel('Visit date and time').fill('2026-01-06T10:30');
   await page.getByLabel('Visit status').selectOption('completed');
@@ -244,6 +289,13 @@ test('role demos sign in through React and scope protected records', async ({ pa
     if (role === 'veterinarian' && receiptPath && existsSync(receiptPath)) {
       const fixture = JSON.parse(readFileSync(receiptPath, 'utf8'));
       expect((await page.request.get(`/api/frontend/pets/${fixture.pet}/`)).status()).toBe(404);
+      expect((await page.request.get(`/api/frontend/visits/${fixture.visit}/`)).status()).toBe(404);
+      const visits = await (await page.request.get('/api/frontend/visits/')).json();
+      expect(visits.some((visit) => String(visit.id) === fixture.visit)).toBe(false);
+      await page.goto('/visits');
+      await expect(page.getByRole('link', { name: 'View Juniper', exact: true }).first()).toBeVisible();
+      await page.getByRole('searchbox', { name: 'Search loaded visits' }).fill('Compose browser pet');
+      await expect(page.getByRole('heading', { name: 'No matching records' })).toBeVisible();
     }
     if (role === 'admin') {
       await page.goto('/clinics/new');

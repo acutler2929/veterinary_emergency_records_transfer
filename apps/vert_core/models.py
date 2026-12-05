@@ -1,6 +1,7 @@
 from datetime import date
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Lower
@@ -142,7 +143,16 @@ class PetSex(models.TextChoices):
 class ReproductiveStatus(models.TextChoices):
     INTACT = "intact", "Intact"
     NEUTERED = "neutered", "Neutered"
+    SPAYED = "spayed", "Spayed"
     UNKNOWN = "unknown", "Unknown"
+
+    @classmethod
+    def for_sex(cls, sex):
+        if sex == PetSex.MALE:
+            return cls.INTACT, cls.NEUTERED, cls.UNKNOWN
+        if sex == PetSex.FEMALE:
+            return cls.INTACT, cls.SPAYED, cls.UNKNOWN
+        return cls.INTACT, cls.UNKNOWN
 
 class MicrochipStatus(models.TextChoices):
     YES = "yes", "Yes"
@@ -199,6 +209,18 @@ class Pet(Audited, Archivable):
             models.CheckConstraint(condition=Q(chronic_conditions_state__in=HealthState.values), name="ck_pet_chronic_conditions_state"),
             models.CheckConstraint(condition=Q(procedures_state__in=HealthState.values), name="ck_pet_procedures_state"),
         ]
+
+    def clean(self):
+        super().clean()
+        if self.reproductive_status in self.Reproductive.for_sex(self.sex):
+            return
+        # Earlier versions accepted sex and reproductive status independently.
+        # Preserve an unchanged historical pair when another field is edited.
+        if not self._state.adding and type(self).objects.using(self._state.db).filter(
+            pk=self.pk, sex=self.sex, reproductive_status=self.reproductive_status,
+        ).exists():
+            return
+        raise ValidationError({"reproductive_status": "Select a reproductive status that matches the pet's sex."})
 
     def __str__(self) -> str:
         return self.name

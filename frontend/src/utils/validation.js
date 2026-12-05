@@ -2,6 +2,12 @@ export function isDog(species) {
   return typeof species === 'string' && species.trim().toLowerCase() === 'dog';
 }
 
+export function validReproductiveStatus(sex, status) {
+  return !status || status === 'intact' || status === 'unknown' ||
+    (sex === 'male' && status === 'neutered') ||
+    (sex === 'female' && status === 'spayed');
+}
+
 export function validate(fields, values) {
   const errors = {};
   for (const field of fields) {

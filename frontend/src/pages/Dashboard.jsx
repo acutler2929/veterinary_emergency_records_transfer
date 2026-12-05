@@ -33,7 +33,7 @@ export default function Dashboard() {
       </>
     );
   }
-  return <RecordsDashboard />;
+  return <RecordsDashboard key={preview ? 'preview' : auth?.user?.id} />;
 }
 
 function RecordsDashboard() {
@@ -91,15 +91,15 @@ function RecordsDashboard() {
       <div className="stat-grid">
         {[
           ['Current patients', patients.length, 'paw'],
-          ['Upcoming visits', data?.upcoming_visits?.length, 'visits'],
-          ['Recent records', data?.recent_records?.length, 'owners'],
+          ['Upcoming visits', data?.upcoming_visit_count, 'visits'],
+          ['Recent records', data?.recent_record_count, 'owners'],
         ].map(([label, count, icon]) => (
           <div className="stat-card" key={label}>
             <span className="stat-icon">
               <Icon name={icon} />
             </span>
             <div>
-              <span className="stat-value">{data ? (count ?? 0) : '—'}</span>
+              <span className="stat-value">{data ? (count ?? '—') : '—'}</span>
               <p>{label}</p>
               <small>
                 {data
@@ -174,20 +174,24 @@ function RecordsDashboard() {
               <div className="record-list">
                 {data.recent_records.map((pet) => {
                   const activity = pet.latest_clinical_activity;
-                  const path = activity?.type === 'visit' ? 'visits'
-                    : activity?.type === 'medication' ? 'medications' : 'pets';
+                  const kind = pet.record_kind ?? activity?.type;
+                  const path = kind === 'visit' ? 'visits'
+                    : kind === 'medication' ? 'medications' : 'pets';
+                  const recordId = pet.record_id ?? (path === 'pets' ? pet.id : activity?.id);
+                  const label = pet.record_label ?? activity?.name;
+                  const date = pet.last_record_at ?? activity?.date;
                   return (
                     <RecordLink
-                      to={`/${path}/${path === 'pets' ? pet.id : activity.id}`}
+                      to={`/${path}/${recordId}`}
                       key={pet.id}
                       className="list-row"
                     >
                       <div>
                         <strong>{petLabel(pet, petOwner(pet, data?.owners))}</strong>
-                        {activity?.name && <small>{activity.name}</small>}
+                        {path !== 'pets' && label && <small>{label}</small>}
                       </div>
                       <span>
-                        {activity?.date ? <DateValue value={activity.date} /> : 'Review record'}{' '}
+                        {date ? <DateValue value={date} /> : 'Review record'}{' '}
                         <Icon name="arrow" size={16} />
                       </span>
                     </RecordLink>
@@ -196,7 +200,7 @@ function RecordsDashboard() {
               </div>
             ) : data && (
               <EmptyState title="No recent records available">
-                Recent patient or clinical changes will appear here.
+                Your patient and clinical changes from the last 30 days will appear here.
               </EmptyState>
             )}
           </Card>
