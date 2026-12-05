@@ -414,15 +414,45 @@ main#main-content {
 }
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 17px;
-  margin: 20px 0 27px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.7fr);
+  gap: 14px;
+  margin: 16px 0 22px;
+}
+/* The four quick action links, as a 2 x 2 box beside the two counts. */
+.quick-actions-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.quick-actions-bar a {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #f4f9f9;
+  color: #24464c;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.quick-actions-bar a:hover,
+.quick-actions-bar a:focus-visible {
+  background: #e6f1f1;
+}
+.quick-actions-bar a > svg {
+  color: var(--teal);
+  flex-shrink: 0;
 }
 .stat-card {
   display: flex;
-  gap: 16px;
+  gap: 12px;
   align-items: center;
-  padding: 22px;
+  padding: 14px 18px;
   background: white;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -430,16 +460,16 @@ main#main-content {
 .stat-icon {
   display: grid;
   place-items: center;
-  width: 43px;
-  height: 43px;
+  width: 36px;
+  height: 36px;
   background: #eff6f6;
-  border-radius: 11px;
+  border-radius: 10px;
   color: var(--teal);
   flex-shrink: 0;
 }
 .stat-value {
   font-family: 'Manrope', sans-serif;
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 800;
   line-height: 1;
 }
@@ -1175,7 +1205,7 @@ td {
     gap: 16px;
   }
   .stat-card {
-    padding: 17px;
+    padding: 13px 16px;
     gap: 11px;
   }
   .card {
@@ -1193,6 +1223,12 @@ td {
   }
 }
 @media (max-width: 850px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .quick-actions-bar {
+    grid-column: 1 / -1;
+  }
   .dashboard-grid,
   .detail-grid {
     grid-template-columns: 1fr;
@@ -1289,7 +1325,7 @@ td {
     display: none;
   }
   .stat-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin: 20px 0;
   }

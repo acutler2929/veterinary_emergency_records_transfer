@@ -1,14 +1,11 @@
 import { useState } from 'react';
-import { useLocation } from 'react-router-dom';
 import { useWorkspace } from '../context/WorkspaceContext';
 import useResource from '../hooks/useResource';
-import { lookupText, ownerLabel, petLabel, petOwner } from '../utils/labels';
 import {
   Card,
   DateValue,
   EmptyState,
   Icon,
-  Notice,
   PageHeading,
   RecordLink,
   ResourceState,
@@ -18,20 +15,22 @@ import {
 
 const directories = {
   owners: {
-    title: 'Pet Owners',
+    title: 'Pet owners',
     description: 'Contact profiles maintained by your veterinary team.',
     singular: 'owner',
     create: '/owners/new',
     headers: ['Owner', 'Contact', 'Owner ID', ''],
     empty: 'No owner profiles available',
+    searchFirst: 'Type an owner name, email, phone or address.',
   },
   pets: {
-    title: 'Pet Records',
+    title: 'Pet records',
     description: 'Find an authorized patient and open the medical record.',
     singular: 'pet',
     create: '/pets/new',
     headers: ['Patient', 'Owner', 'Species / breed', ''],
     empty: 'No pet records available',
+    searchFirst: 'Type a pet name, owner name or microchip ID.',
   },
   visits: {
     title: 'Visits',
@@ -42,30 +41,42 @@ const directories = {
     empty: 'No visits available',
   },
   clinics: {
-    title: 'Veterinary Clinics',
+    title: 'Veterinary clinics',
     description: 'Authorized clinic information and contact details.',
-    singular: 'clinic',
-    create: '/clinics/new',
     headers: ['Clinic', 'Address', 'Phone', ''],
     empty: 'No clinics available',
   },
 };
 
 export default function Directory({ kind }) {
-  const { api, can, preview } = useWorkspace();
-  const location = useLocation();
+  const { api } = useWorkspace();
   const definition = directories[kind];
   const resource = useResource(api[kind]);
   const [query, setQuery] = useState('');
-  const rows = (resource.data || []).filter((item) =>
-    lookupText(item).includes(query.trim().toLowerCase()),
+  const search = query.trim().toLowerCase();
+  // Some lists show nothing until someone types; then every letter narrows the matches.
+  const waiting = Boolean(definition.searchFirst) && !search;
+  const rows = (waiting ? [] : resource.data || []).filter((item) =>
+    [
+      item.name,
+      item.pet_name,
+      item.owner_name,
+      item.email,
+      item.phone,
+      item.id,
+      item.microchip_id,
+      item.address,
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(search),
   );
   function cells(item) {
     if (kind === 'owners')
       return (
         <>
           <td>
-            <strong>{ownerLabel(item)}</strong>
+            <strong>{item.name}</strong>
           </td>
           <td>
             <div>
@@ -82,13 +93,13 @@ export default function Directory({ kind }) {
       return (
         <>
           <td>
-            <strong>{petLabel(item)}</strong>
+            <strong>{item.name}</strong>
           </td>
           <td>
-            {ownerLabel(petOwner(item))}
+            <Value>{item.owner_name}</Value>
           </td>
           <td>
-            <Value>{item.species_label || item.species}</Value>
+            <Value>{item.species}</Value>
             <small>
               <Value>{item.breed}</Value>
             </small>
@@ -108,7 +119,7 @@ export default function Directory({ kind }) {
           </td>
           <td>
             <span className="badge">
-              <Value>{item.status_label || item.status}</Value>
+              <Value>{item.status}</Value>
             </span>
           </td>
         </>
@@ -134,22 +145,25 @@ export default function Directory({ kind }) {
         title={definition.title}
         description={definition.description}
       >
-        {definition.create && can(`${kind}_create`) && (!preview || kind !== 'clinics') && (
+        {definition.create && (
           <RecordLink className="button" to={definition.create}>
             <Icon name="plus" />
             Create {definition.singular}
           </RecordLink>
         )}
       </PageHeading>
-      {location.state?.archiveMessage && <Notice>{location.state.archiveMessage}</Notice>}
       <ResourceState resource={resource} />
       <Card>
         <Search
           value={query}
           onChange={setQuery}
-          label={`Search loaded ${definition.title.toLowerCase()}`}
+          label={`Search ${definition.title.toLowerCase()}`}
         />
-        {rows.length ? (
+        {waiting && resource.data ? (
+          <EmptyState title={`Search ${definition.title.toLowerCase()}`}>
+            {definition.searchFirst}
+          </EmptyState>
+        ) : rows.length ? (
           <div className="table-wrap">
             <table>
               <caption className="sr-only">{definition.title}</caption>
@@ -173,9 +187,7 @@ export default function Directory({ kind }) {
                       >
                         View{' '}
                         <span className="sr-only">
-                          {kind === 'owners' ? ownerLabel(item)
-                            : kind === 'pets' ? petLabel(item)
-                              : item.name || item.pet_name}
+                          {item.name || item.pet_name}
                         </span>
                         <Icon name="arrow" size={16} />
                       </RecordLink>
@@ -185,11 +197,17 @@ export default function Directory({ kind }) {
               </tbody>
             </table>
           </div>
-        ) : !resource.loading && !resource.error && (
+        ) : (
           <EmptyState title={query ? 'No matching records' : definition.empty}>
-            {query ? 'Try a different name or search term.' : 'No authorized records are available.'}
+            {resource.error?.pending
+              ? 'The backend record service has not been connected.'
+              : 'Try another search, or return when authorized records are available.'}
           </EmptyState>
         )}
+        <p className="table-note">
+          Search covers loaded authorized records. The backend must provide
+          filtering and pagination for larger lists.
+        </p>
       </Card>
     </>
   );

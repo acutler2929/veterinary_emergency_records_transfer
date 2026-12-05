@@ -43,12 +43,14 @@ function RecordsDashboard() {
   const data = resource.data;
   const patients = data?.patients || [];
   const quickActions = actions.filter(([permission]) => can(permission));
-  const showOwners = Boolean(query.trim()) || patients.length === 0;
-  const matches = patients.filter((pet) =>
-    lookupText(pet, petOwner(pet, data?.owners)).includes(
-      query.trim().toLowerCase(),
-    ),
-  );
+  // Nothing is listed until someone types; then pets and owners that match.
+  const search = query.trim().toLowerCase();
+  const showOwners = Boolean(search);
+  const matches = search
+    ? patients.filter((pet) =>
+        lookupText(pet, petOwner(pet, data?.owners)).includes(search),
+      )
+    : [];
   const owners = (data?.owners || []).filter((owner) =>
     lookupText({
       ...owner,
@@ -92,7 +94,6 @@ function RecordsDashboard() {
         {[
           ['Current patients', patients.length, 'paw'],
           ['Upcoming visits', data?.upcoming_visit_count, 'visits'],
-          ['Recent records', data?.recent_record_count, 'owners'],
         ].map(([label, count, icon]) => (
           <div className="stat-card" key={label}>
             <span className="stat-icon">
@@ -111,6 +112,16 @@ function RecordsDashboard() {
             </div>
           </div>
         ))}
+        {quickActions.length > 0 && (
+          <nav className="quick-actions-bar" aria-label="Quick actions">
+            {quickActions.map(([, to, icon, title]) => (
+              <RecordLink to={to} key={to}>
+                <Icon name={icon} size={17} />
+                <span>{title}</span>
+              </RecordLink>
+            ))}
+          </nav>
+        )}
       </div>
       <div className="dashboard-grid">
         <div className="stack">
@@ -127,7 +138,11 @@ function RecordsDashboard() {
               onChange={setQuery}
               label="Search loaded pets, owners, phone numbers, or microchip IDs"
             />
-            {!data ? null : matches.length === 0 && (!showOwners || owners.length === 0) ? (
+            {!data ? null : !search ? (
+              <EmptyState title="Search for a patient or owner">
+                Type a pet name, owner name, phone number or microchip ID.
+              </EmptyState>
+            ) : matches.length === 0 && owners.length === 0 ? (
               <EmptyState title="No matching profiles">
                 {query.trim() ? 'Try a different name or search term.' : 'No authorized profiles are available.'}
               </EmptyState>
@@ -169,41 +184,6 @@ function RecordsDashboard() {
               </div>
             )}
           </Card>
-          <Card title="Recent patient records">
-            {data?.recent_records?.length ? (
-              <div className="record-list">
-                {data.recent_records.map((pet) => {
-                  const activity = pet.latest_clinical_activity;
-                  const kind = pet.record_kind ?? activity?.type;
-                  const path = kind === 'visit' ? 'visits'
-                    : kind === 'medication' ? 'medications' : 'pets';
-                  const recordId = pet.record_id ?? (path === 'pets' ? pet.id : activity?.id);
-                  const label = pet.record_label ?? activity?.name;
-                  const date = pet.last_record_at ?? activity?.date;
-                  return (
-                    <RecordLink
-                      to={`/${path}/${recordId}`}
-                      key={pet.id}
-                      className="list-row"
-                    >
-                      <div>
-                        <strong>{petLabel(pet, petOwner(pet, data?.owners))}</strong>
-                        {path !== 'pets' && label && <small>{label}</small>}
-                      </div>
-                      <span>
-                        {date ? <DateValue value={date} /> : 'Review record'}{' '}
-                        <Icon name="arrow" size={16} />
-                      </span>
-                    </RecordLink>
-                  );
-                })}
-              </div>
-            ) : data && (
-              <EmptyState title="No recent records available">
-                Your patient and clinical changes from the last 30 days will appear here.
-              </EmptyState>
-            )}
-          </Card>
         </div>
         <div className="stack">
           <Card
@@ -215,7 +195,7 @@ function RecordsDashboard() {
             }
           >
             {data?.upcoming_visits?.length ? (
-              data.upcoming_visits.map((visit) => (
+              data.upcoming_visits.slice(0, 5).map((visit) => (
                 <RecordLink
                   to={`/visits/${visit.id}`}
                   className="visit-card"
@@ -235,20 +215,6 @@ function RecordsDashboard() {
               </EmptyState>
             )}
           </Card>
-          {quickActions.length > 0 && <Card title="Quick actions">
-            <div className="quick-actions">
-              {quickActions.map(([, to, icon, title, text]) => (
-                <RecordLink to={to} key={to}>
-                  <Icon name={icon} />
-                  <div>
-                    <strong>{title}</strong>
-                    <small>{text}</small>
-                  </div>
-                  <Icon name="arrow" size={16} />
-                </RecordLink>
-              ))}
-            </div>
-          </Card>}
         </div>
       </div>
     </>
