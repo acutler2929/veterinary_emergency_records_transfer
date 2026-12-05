@@ -39,6 +39,7 @@ const directories = {
     create: '/visits/new',
     headers: ['Patient', 'Date / time', 'Status', ''],
     empty: 'No visits available',
+    searchFirst: 'Type a pet name or visit number.',
   },
   clinics: {
     title: 'Veterinary clinics',
