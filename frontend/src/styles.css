@@ -357,6 +357,37 @@ main#main-content {
 .text-link:hover {
   text-decoration: underline;
 }
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.card-actions > * {
+  white-space: nowrap;
+}
+/* When a pet page box is too narrow for its title and buttons, the buttons move under the title. */
+.pet-records-grid .card-heading {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.pet-records-grid .card-heading h2 {
+  white-space: nowrap;
+}
+.toggle-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--teal);
+  cursor: pointer;
+  font-family: inherit;
+}
+.toggle-arrow {
+  display: inline-block;
+  transition: transform 0.15s;
+}
+.toggle-link[aria-expanded='true'] .toggle-arrow {
+  transform: rotate(180deg);
+}
 .dashboard-banner {
   background: #e3f2ef;
   border: 1px solid #d4e9e5;
@@ -759,6 +790,28 @@ td {
 }
 .documentation-grid .card {
   margin-bottom: 0;
+}
+/* Pet page: a short, wide patient facts box beside the notes, then visits beside medications. */
+.pet-info-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  gap: 22px;
+  margin-bottom: 22px;
+}
+.pet-info-row .card,
+.pet-records-grid .card {
+  margin-bottom: 0;
+}
+.pet-info-card .facts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 16px;
+  margin-bottom: 0;
+}
+.pet-info-card .facts dt {
+  margin-bottom: 3px;
+}
+.pet-records-grid {
+  align-items: start;
 }
 .facts {
   display: grid;
@@ -1188,6 +1241,9 @@ td {
 }
 
 @media (max-width: 1100px) {
+  .pet-info-card .facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .app-shell {
     grid-template-columns: 205px minmax(0, 1fr);
   }
@@ -1232,6 +1288,12 @@ td {
   .dashboard-grid,
   .detail-grid {
     grid-template-columns: 1fr;
+  }
+  .pet-info-row {
+    grid-template-columns: 1fr;
+  }
+  .pet-info-card .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .page-heading {
     align-items: flex-start;

@@ -209,12 +209,29 @@ export function MedicalFinding({ title, finding, recordingLabel, children }) {
   );
 }
 
+const VISITS_SHOWN = 3;
+
+// Active medications first; within each group, earliest start date first. No start date goes last.
+function medicationOrder(a, b) {
+  if ((a.active === true) !== (b.active === true)) return a.active === true ? -1 : 1;
+  if (a.started_on !== b.started_on) {
+    if (!a.started_on) return 1;
+    if (!b.started_on) return -1;
+    return a.started_on < b.started_on ? -1 : 1;
+  }
+  return a.id - b.id;
+}
+
 export function PetDetail() {
   const { id } = useParams();
   const { api, can, preview } = useWorkspace();
   const resource = useResource(api.pet, id);
   const pet = resource.data;
   const [failedPhoto, setFailedPhoto] = useState(null);
+  // Holds the pet ID whose full visit list is open, so it closes again on another pet's page.
+  const [allVisitsFor, setAllVisitsFor] = useState(null);
+  // Same idea for inactive medications: hidden until opened, and closed again on another pet's page.
+  const [inactiveMedsFor, setInactiveMedsFor] = useState(null);
   // Keep media same-origin and reject protocol-relative or backslash URLs.
   const photoUrl =
     typeof pet?.photo_url === 'string' &&
@@ -232,7 +249,16 @@ export function PetDetail() {
     .filter((visit) => visit.entry_type === 'procedure' && visit.status === 'completed')
     .slice(0, 5);
   const canCreateVisit = pet && can('visits_create');
+  // Visits arrive newest first: show the 3 newest and keep the rest behind the toggle.
+  const visits = pet?.visits || [];
+  const showAllVisits = allVisitsFor === id;
+  const shownVisits = showAllVisits ? visits : visits.slice(0, VISITS_SHOWN);
+  const hiddenVisitCount = visits.length - VISITS_SHOWN;
   const canAddMedication = pet && can('medications_create');
+  const medications = [...(pet?.medications || [])].sort(medicationOrder);
+  const inactiveCount = medications.filter((med) => med.active !== true).length;
+  const showInactive = inactiveMedsFor === id;
+  const shownMedications = showInactive ? medications : medications.filter((med) => med.active === true);
   return (
     <>
       <PageHeading
@@ -350,9 +376,9 @@ export function PetDetail() {
           </MedicalFinding>
         </div>
       </Card>
-      <div className="detail-grid">
-        <div className="stack">
-          <Card title="Patient information">
+      {/* Row 1: compact patient facts beside the notes. Row 2: visits beside medications. */}
+      <div className="pet-info-row">
+          <Card title="Patient information" className="pet-info-card">
             <Facts
               entries={[
                 ['Species', pet.species_label || pet.species],
@@ -379,18 +405,31 @@ export function PetDetail() {
               <Value>{pet?.notes}</Value>
             </p>
           </Card>
-        </div>
-        <div className="stack">
+      </div>
+      <div className="detail-grid pet-records-grid">
           <Card
             title="Visit history"
             action={
-              canCreateVisit && <RecordLink to={`/visits/new?pet_id=${id}`} className="text-link">
-                Create visit
-              </RecordLink>
+              <div className="card-actions">
+                {hiddenVisitCount > 0 && (
+                  <button
+                    type="button"
+                    className="text-link toggle-link"
+                    aria-expanded={showAllVisits}
+                    onClick={() => setAllVisitsFor(showAllVisits ? null : id)}
+                  >
+                    {showAllVisits ? 'Show fewer visits' : `Show all ${visits.length} visits`}
+                    <span className="toggle-arrow" aria-hidden="true">▾</span>
+                  </button>
+                )}
+                {canCreateVisit && <RecordLink to={`/visits/new?pet_id=${id}`} className="text-link">
+                  Create visit
+                </RecordLink>}
+              </div>
             }
           >
-            {pet?.visits?.length ? (
-              pet.visits.map((visit) => (
+            {visits.length ? (
+              shownVisits.map((visit) => (
                 <RecordLink
                   to={`/visits/${visit.id}`}
                   key={visit.id}
@@ -419,16 +458,32 @@ export function PetDetail() {
           <Card
             title="Medication entries"
             action={
-              canAddMedication && <RecordLink
-                to={`/medications/new?pet_id=${id}`}
-                className="text-link"
-              >
-                Add medication
-              </RecordLink>
+              <div className="card-actions">
+                {inactiveCount > 0 && (
+                  <button
+                    type="button"
+                    className="text-link toggle-link"
+                    aria-expanded={showInactive}
+                    onClick={() => setInactiveMedsFor(showInactive ? null : id)}
+                  >
+                    {showInactive ? 'Hide inactive' : `Show ${inactiveCount} inactive`}
+                    <span className="toggle-arrow" aria-hidden="true">▾</span>
+                  </button>
+                )}
+                {canAddMedication && <RecordLink
+                  to={`/medications/new?pet_id=${id}`}
+                  className="text-link"
+                >
+                  Add medication
+                </RecordLink>}
+              </div>
             }
           >
-            {pet?.medications?.length ? (
-              pet.medications.map((med) => (
+            {medications.length > 0 && shownMedications.length === 0 && (
+              <p className="muted">No active medications. Open the inactive list to see past medications.</p>
+            )}
+            {medications.length ? (
+              shownMedications.map((med) => (
                 <RecordLink
                   to={`/medications/${med.id}`}
                   key={med.id}
@@ -447,7 +502,6 @@ export function PetDetail() {
               </EmptyState>
             )}
           </Card>
-        </div>
       </div>
       </>}
     </>
