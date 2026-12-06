@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { WorkspaceContext } from '../context/WorkspaceContext';
+import useResource from '../hooks/useResource';
 import { recordsApi } from '../services/api';
 import { sampleApi } from '../preview/sampleData';
 import { Icon, Notice } from './ui';
@@ -13,11 +14,22 @@ export default function AppLayout({ preview = false }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const [leaving, setLeaving] = useState(false);
+  const [clinicSelection, setClinicSelection] = useState(null);
   const location = useLocation();
   const main = useRef(null);
   const prefix = preview ? '/preview' : '';
-  const isOwner = auth?.user?.role === 'pet_owner';
+  const role = auth?.user?.role;
+  const userId = auth?.user?.id;
+  const isOwner = role === 'pet_owner';
   const permissions = auth?.permissions || {};
+  const canSelectClinic = !preview && role === 'admin' && permissions.clinics_read;
+  const clinicOptions = useResource(canSelectClinic ? recordsApi.clinics : null, userId);
+  const upcomingClinicId = canSelectClinic && clinicSelection?.userId === userId
+    ? clinicSelection?.id ?? ''
+    : '';
+  const hasClinicScope = !preview && Boolean(
+    upcomingClinicId || role === 'veterinarian' || role === 'clinic_staff',
+  );
   const navigationKey = preview
     ? 'vert:navigation:preview'
     : auth?.user?.id != null
@@ -43,6 +55,10 @@ export default function AppLayout({ preview = false }) {
         preview,
         prefix,
         can: (permission) => preview || permissions[permission] === true,
+        clinicOptions,
+        upcomingClinicId,
+        hasClinicScope,
+        selectUpcomingClinic: (id) => setClinicSelection({ id, userId }),
       }}
     >
       <a href="#main-content" className="skip-link">

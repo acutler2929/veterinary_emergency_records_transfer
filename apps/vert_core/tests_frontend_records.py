@@ -73,6 +73,83 @@ class FrontendRecordTests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         return response.json()
 
+    def test_upcoming_records_follow_dashboard_visits_and_active_ownerships(self):
+        now = timezone.now()
+        future = now + timedelta(days=1)
+        owner = Owner.objects.create(clinic=self.clinic, first_name="Pat", last_name="Park")
+        co_owner = Owner.objects.create(clinic=self.clinic, first_name="Sam", last_name="Park")
+        former_owner = Owner.objects.create(clinic=self.clinic, first_name="Alex", last_name="Park")
+        pepper = Pet.objects.create(clinic=self.clinic, name="Pepper", species=Pet.Species.DOG)
+        scout = Pet.objects.create(clinic=self.clinic, name="Scout", species=Pet.Species.DOG)
+        PetOwnership.objects.create(pet=pepper, owner=owner, is_primary=True)
+        PetOwnership.objects.create(pet=pepper, owner=co_owner)
+        PetOwnership.objects.create(pet=pepper, owner=former_owner, archived_at=now)
+        PetOwnership.objects.create(pet=pepper, owner=self.other_owner)
+        PetOwnership.objects.create(pet=scout, owner=owner, is_primary=True)
+        # Scout still appears even after five earlier visits for Pepper.
+        pepper_visits = [
+            Visit.objects.create(pet=pepper, clinic=self.clinic, occurred_at=future, reason="Exam", status=status)
+            for status in (Visit.Status.SCHEDULED, Visit.Status.CHECKED_IN) * 3
+        ]
+        last = Visit.objects.create(
+            pet=scout, clinic=self.clinic, occurred_at=future, reason="Exam", status=Visit.Status.IN_PROGRESS,
+        )
+        unrelated = Pet.objects.create(clinic=self.clinic, name="Rex", species=Pet.Species.DOG)
+        PetOwnership.objects.create(pet=unrelated, owner=former_owner, is_primary=True)
+        Visit.objects.create(pet=unrelated, clinic=self.clinic, occurred_at=now - timedelta(days=1), reason="Past exam")
+        for status in (Visit.Status.CANCELLED, Visit.Status.COMPLETED):
+            Visit.objects.create(pet=unrelated, clinic=self.clinic, occurred_at=future, reason="Exam", status=status)
+        Visit.objects.create(pet=unrelated, clinic=self.clinic, occurred_at=future, reason="Exam", archived_at=now)
+        Visit.objects.create(pet=self.other_pet, clinic=self.other_clinic, occurred_at=future, reason="Exam")
+
+        self.client.force_login(self.provider)
+        dashboard = self.client.get(API + "dashboard/").json()
+        self.assertEqual([row["id"] for row in dashboard["upcoming_visits"]], [v.pk for v in pepper_visits] + [last.pk])
+        self.assertEqual([row["id"] for row in dashboard["upcoming_pets"]], [pepper.pk, scout.pk])
+        self.assertEqual([row["id"] for row in dashboard["upcoming_owners"]], [owner.pk, co_owner.pk])
+
+        Visit.objects.filter(pk__in=[v.pk for v in pepper_visits]).update(status=Visit.Status.CANCELLED)
+        dashboard = self.client.get(API + "dashboard/").json()
+        self.assertEqual([row["id"] for row in dashboard["upcoming_pets"]], [scout.pk])
+        self.assertEqual([row["id"] for row in dashboard["upcoming_owners"]], [owner.pk])
+
+        Visit.objects.filter(pk=last.pk).update(status=Visit.Status.COMPLETED)
+        dashboard = self.client.get(API + "dashboard/").json()
+        for key in ("upcoming_visits", "upcoming_pets", "upcoming_owners"):
+            self.assertEqual(dashboard[key], [])
+
+    def test_upcoming_clinic_selection_does_not_change_directory_permissions(self):
+        owner = Owner.objects.create(clinic=self.clinic, first_name="Pat", last_name="Park")
+        pet = Pet.objects.create(clinic=self.clinic, name="Pepper", species=Pet.Species.DOG)
+        PetOwnership.objects.create(pet=pet, owner=owner, is_primary=True)
+        future = timezone.now() + timedelta(days=1)
+        local = Visit.objects.create(pet=pet, clinic=self.clinic, occurred_at=future, reason="Exam")
+        other = Visit.objects.create(pet=self.other_pet, clinic=self.other_clinic, occurred_at=future, reason="Exam")
+
+        self.client.force_login(self.admin)
+        for visit, patient, contact in ((local, pet, owner), (other, self.other_pet, self.other_owner)):
+            with self.subTest(clinic=visit.clinic_id):
+                dashboard = self.client.get(API + "dashboard/", {"clinic_id": visit.clinic_id}).json()
+                self.assertEqual([row["id"] for row in dashboard["upcoming_visits"]], [visit.pk])
+                self.assertEqual([row["id"] for row in dashboard["upcoming_pets"]], [patient.pk])
+                self.assertEqual([row["id"] for row in dashboard["upcoming_owners"]], [contact.pk])
+        for directory, records in (("pets", (pet, self.other_pet)), ("owners", (owner, self.other_owner))):
+            with self.subTest(directory=directory):
+                self.assertEqual(
+                    {row["id"] for row in self.client.get(API + f"{directory}/").json()},
+                    {record.pk for record in records},
+                )
+
+        self.client.force_login(self.provider)
+        self.assertEqual(self.client.get(API + "dashboard/", {"clinic_id": self.other_clinic.pk}).status_code, 404)
+        self.assertEqual(self.client.get(API + f"pets/{self.other_pet.pk}/").status_code, 404)
+        self.assertEqual(self.client.get(API + f"owners/{self.other_owner.pk}/").status_code, 404)
+
+        Profile.objects.filter(user=self.provider).update(clinic=self.other_clinic)
+        dashboard = self.client.get(API + "dashboard/").json()
+        self.assertEqual([row["id"] for row in dashboard["upcoming_pets"]], [self.other_pet.pk])
+        self.assertEqual([row["id"] for row in dashboard["upcoming_owners"]], [self.other_owner.pk])
+
     def test_full_provider_to_owner_workflow_with_signed_medication_selection(self):
         provider, csrf = self.signed_in(self.provider)
         owner = self.create_owner(client=provider, csrf=csrf)

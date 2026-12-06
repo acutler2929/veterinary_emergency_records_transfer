@@ -40,6 +40,7 @@ test('sample workflow stays read-only and makes unknown findings explicit', asyn
     path: 'test-results/dashboard-desktop.png',
     fullPage: true,
   });
+  await page.getByRole('searchbox').fill('Mochi');
   await page.getByRole('link', { name: /Morgan, Mochi, 555-0104 Dog/ }).click();
   await expect(
     page.getByRole('heading', { name: 'Critical Medical Information' }),
@@ -300,4 +301,45 @@ test('narrow mobile pages and navigation fit without horizontal overflow', async
   await page.screenshot({ path: 'test-results/navigation-mobile.png', fullPage: true });
   await nav.getByRole('link', { name: 'Pet Owners', exact: true }).click();
   await expect(page).toHaveURL(/\/preview\/owners$/);
+});
+
+test('clinic selection and upcoming visit search fit on mobile', async ({ page }) => {
+  const clinic = { id: 1, name: 'North Veterinary Clinic' };
+  const owner = { id: 21, name: 'Pat Park' };
+  const pet = { id: 31, name: 'Pepper', owner_name: owner.name };
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.route('**/api/frontend/session/', (route) => route.fulfill({
+    json: {
+      user: { id: 1, name: 'Test administrator', role: 'admin' },
+      permissions: { clinics_read: true, owners_create: true, pets_create: true, visits_create: true },
+    },
+  }));
+  await page.route('**/api/frontend/clinics/', (route) => route.fulfill({ json: [clinic] }));
+  await page.route(/\/api\/frontend\/dashboard\/(\?.*)?$/, (route) => route.fulfill({
+    json: new URL(route.request().url()).searchParams.get('clinic_id') === String(clinic.id)
+      ? {
+        upcoming_visits: [{ id: 41, pet_id: pet.id, pet_name: pet.name }],
+        upcoming_pets: [pet],
+        upcoming_owners: [owner],
+      }
+      : { upcoming_visits: [] },
+  }));
+
+  await page.goto('/');
+  const picker = page.getByRole('combobox', { name: 'Upcoming Visit Clinic' });
+  await picker.selectOption(String(clinic.id));
+  await expect(page.getByRole('link', { name: /Pepper/ })).toHaveAttribute('href', '/visits/41');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  for (const [directory, name, href] of [
+    ['Pet Owners', /View Pat Park/, '/owners/21'],
+    ['Pet Records', /View Pat Park, Pepper/, '/pets/31'],
+  ]) {
+    await page.getByRole('button', { name: 'Toggle navigation' }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: directory }).click();
+    await expect(picker).toHaveValue(String(clinic.id));
+    await expect(page.getByRole('searchbox')).toHaveValue('');
+    await expect(page.getByRole('link', { name })).toHaveAttribute('href', href);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  }
 });

@@ -1,11 +1,16 @@
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import UpcomingVisitClinic from '../components/UpcomingVisitClinic';
 import { useWorkspace } from '../context/WorkspaceContext';
+import useDashboard from '../hooks/useDashboard';
 import useResource from '../hooks/useResource';
+import { lookupText, ownerLabel, petLabel } from '../utils/labels';
 import {
   Card,
   DateValue,
   EmptyState,
   Icon,
+  Notice,
   PageHeading,
   RecordLink,
   ResourceState,
@@ -17,7 +22,7 @@ const directories = {
   owners: {
     title: 'Pet owners',
     description: 'Contact profiles maintained by your veterinary team.',
-    singular: 'owner',
+    singular: 'Owner',
     create: '/owners/new',
     headers: ['Owner', 'Contact', 'Owner ID', ''],
     empty: 'No owner profiles available',
@@ -26,7 +31,7 @@ const directories = {
   pets: {
     title: 'Pet records',
     description: 'Find an authorized patient and open the medical record.',
-    singular: 'pet',
+    singular: 'Pet',
     create: '/pets/new',
     headers: ['Patient', 'Owner', 'Species / breed', ''],
     empty: 'No pet records available',
@@ -35,14 +40,14 @@ const directories = {
   visits: {
     title: 'Visits',
     description: 'Upcoming encounters and clinical documentation.',
-    singular: 'visit',
+    singular: 'Visit',
     create: '/visits/new',
     headers: ['Patient', 'Date / time', 'Status', ''],
     empty: 'No visits available',
     searchFirst: 'Type a pet name or visit number.',
   },
   clinics: {
-    title: 'Veterinary clinics',
+    title: 'Veterinary Clinics',
     description: 'Authorized clinic information and contact details.',
     headers: ['Clinic', 'Address', 'Phone', ''],
     empty: 'No clinics available',
@@ -50,28 +55,21 @@ const directories = {
 };
 
 export default function Directory({ kind }) {
-  const { api } = useWorkspace();
+  const { api, can, hasClinicScope } = useWorkspace();
+  const location = useLocation();
   const definition = directories[kind];
-  const resource = useResource(api[kind]);
   const [query, setQuery] = useState('');
   const search = query.trim().toLowerCase();
-  // Some lists show nothing until someone types; then every letter narrows the matches.
-  const waiting = Boolean(definition.searchFirst) && !search;
-  const rows = (waiting ? [] : resource.data || []).filter((item) =>
-    [
-      item.name,
-      item.pet_name,
-      item.owner_name,
-      item.email,
-      item.phone,
-      item.id,
-      item.microchip_id,
-      item.address,
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(search),
-  );
+  const petDirectory = kind === 'owners' || kind === 'pets';
+  const hasUpcomingDefault = petDirectory && hasClinicScope;
+  const showUpcoming = hasUpcomingDefault && !search;
+  const waiting = !showUpcoming && !search && Boolean(definition.searchFirst);
+  const dashboard = useDashboard(hasUpcomingDefault);
+  const directory = useResource(showUpcoming ? null : api[kind]);
+  const resource = showUpcoming ? dashboard : directory;
+  const rows = showUpcoming
+    ? dashboard.data?.[`upcoming_${kind}`] || []
+    : (waiting ? [] : directory.data || []).filter((item) => !search || lookupText(item).includes(search));
   function cells(item) {
     if (kind === 'owners')
       return (
@@ -146,13 +144,15 @@ export default function Directory({ kind }) {
         title={definition.title}
         description={definition.description}
       >
-        {definition.create && (
+        {petDirectory && <UpcomingVisitClinic />}
+        {definition.create && can(`${kind}_create`) && (
           <RecordLink className="button" to={definition.create}>
             <Icon name="plus" />
             Create {definition.singular}
           </RecordLink>
         )}
       </PageHeading>
+      {location.state?.archiveMessage && <Notice>{location.state.archiveMessage}</Notice>}
       <ResourceState resource={resource} />
       <Card>
         <Search
@@ -188,7 +188,9 @@ export default function Directory({ kind }) {
                       >
                         View{' '}
                         <span className="sr-only">
-                          {item.name || item.pet_name}
+                          {kind === 'owners' ? ownerLabel(item)
+                            : kind === 'pets' ? petLabel(item)
+                              : item.name || item.pet_name}
                         </span>
                         <Icon name="arrow" size={16} />
                       </RecordLink>
@@ -198,10 +200,13 @@ export default function Directory({ kind }) {
               </tbody>
             </table>
           </div>
-        ) : (
-          <EmptyState title={query ? 'No matching records' : definition.empty}>
-            {resource.error?.pending
-              ? 'The backend record service has not been connected.'
+        ) : !resource.loading && !resource.error && (
+          <EmptyState title={showUpcoming && !dashboard.data?.upcoming_visits?.length
+            ? 'No upcoming visits'
+            : search ? 'No matching records' : definition.empty}
+          >
+            {showUpcoming
+              ? 'Search to find an existing record.'
               : 'Try another search, or return when authorized records are available.'}
           </EmptyState>
         )}

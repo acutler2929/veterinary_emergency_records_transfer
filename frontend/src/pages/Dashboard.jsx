@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import useResource from '../hooks/useResource';
+import UpcomingVisitClinic from '../components/UpcomingVisitClinic';
+import useDashboard from '../hooks/useDashboard';
 import { lookupText, ownerLabel, petLabel, petOwner } from '../utils/labels';
 import {
   Card,
@@ -16,10 +17,10 @@ import {
 } from '../components/ui';
 
 const actions = [
-  ['owners_create', '/owners/new', 'owners', 'Create owner', 'Start with a contact profile'],
-  ['pets_create', '/pets/new', 'paw', 'Create pet', 'Associate a pet with an owner'],
-  ['visits_create', '/visits/new', 'visits', 'Create visit', 'Open a clinical encounter'],
-  ['clinics_read', '/clinics', 'clinics', 'Clinic information', 'Find clinic contact details'],
+  ['owners_create', '/owners/new', 'owners', 'Create Owner', 'Start with a contact profile'],
+  ['pets_create', '/pets/new', 'paw', 'Create Pet', 'Associate a pet with an owner'],
+  ['visits_create', '/visits/new', 'visits', 'Create Visit', 'Open a clinical encounter'],
+  ['clinics_read', '/clinics', 'clinics', 'Veterinary Clinics', 'Find clinic contact details'],
 ];
 
 export default function Dashboard() {
@@ -37,8 +38,8 @@ export default function Dashboard() {
 }
 
 function RecordsDashboard() {
-  const { api, can, preview } = useWorkspace();
-  const resource = useResource(api.dashboard);
+  const { can, preview } = useWorkspace();
+  const resource = useDashboard();
   const [query, setQuery] = useState('');
   const data = resource.data;
   const patients = data?.patients || [];
@@ -63,10 +64,11 @@ function RecordsDashboard() {
   return (
     <>
       <PageHeading title="Dashboard" description="Welcome to VERT">
+        <UpcomingVisitClinic />
         {can('visits_create') && (
           <RecordLink className="button" to="/visits/new">
             <Icon name="plus" />
-            Create visit
+            Create Visit
           </RecordLink>
         )}
       </PageHeading>
@@ -129,7 +131,7 @@ function RecordsDashboard() {
             title="Patient & owner lookup"
             action={
               <RecordLink to="/pets" className="text-link">
-                All records <Icon name="arrow" size={16} />
+                All Records <Icon name="arrow" size={16} />
               </RecordLink>
             }
           >
@@ -190,7 +192,7 @@ function RecordsDashboard() {
             title="Upcoming visits"
             action={
               <RecordLink to="/visits" className="text-link">
-                View all
+                View All
               </RecordLink>
             }
           >

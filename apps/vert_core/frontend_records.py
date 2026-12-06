@@ -239,15 +239,26 @@ def medication_detail(request, medication):
     }
 
 #whole responses
-def dashboard(request):
+def dashboard(request, clinic_id=None):
     now = timezone.now()
     cutoff = now - datetime.timedelta(days=RECENT_RECORD_DAYS)
     pets = access.records(request, Pet)
     visits = access.records(request, Visit)
     medications = access.records(request, Medication)
-    patient_summaries = {pet.pk: pet_item(pet) for pet in with_primary_owner(request, pets).order_by("name", "pk")}
-    upcoming = visit_rows(visits).filter(status__in=OPEN_STATUSES, occurred_at__gte=now).order_by("occurred_at", "pk")
-    upcoming_visits = [visit_item(visit) for visit in upcoming]
+    upcoming = visits.filter(status__in=OPEN_STATUSES, occurred_at__gte=now)
+    if clinic_id is not None:
+        upcoming = upcoming.filter(clinic_id=clinic_id)
+    upcoming_visits = [visit_item(visit) for visit in visit_rows(upcoming).order_by("occurred_at", "pk")]
+    upcoming_pet_ids = {visit["pet_id"] for visit in upcoming_visits}
+
+    patient_rows = with_primary_owner(request, pets).order_by("name", "pk")
+    patient_summaries = {pet.pk: pet_item(pet) for pet in patient_rows}
+    upcoming_owner_ids = {
+        link.owner_id
+        for pet in patient_rows if pet.pk in upcoming_pet_ids
+        for link in pet.primary_links
+    }
+    owners = [owner_item(owner) for owner in access.records(request, Owner).order_by("last_name", "first_name", "pk")]
     recent_count = pets.filter(
         Q(updated_at__gt=cutoff)
         | Q(pk__in=visits.filter(updated_at__gt=cutoff).values("pet_id"))
@@ -257,9 +268,11 @@ def dashboard(request):
         "patients": list(patient_summaries.values()),
         "upcoming_visits": upcoming_visits,
         "upcoming_visit_count": len(upcoming_visits),
+        "upcoming_pets": [pet for pet in patient_summaries.values() if pet["id"] in upcoming_pet_ids],
+        "upcoming_owners": [owner for owner in owners if owner["id"] in upcoming_owner_ids],
         "recent_record_count": recent_count,
         "recent_records": personal_recent_records(request, pets, visits, medications, patient_summaries, cutoff),
-        "owners": [owner_item(owner) for owner in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
+        "owners": owners,
     }
 
 

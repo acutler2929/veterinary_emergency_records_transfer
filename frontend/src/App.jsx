@@ -43,7 +43,7 @@ function recordRoutes() {
   return (
     <>
       <Route index element={<Dashboard />} />
-      <Route path="owners" element={<Directory kind="owners" />} />
+      <Route path="owners" element={<Directory key="owners" kind="owners" />} />
       <Route
         path="owners/new"
         element={<RecordForm key="owner-new" kind="owner" />}
@@ -53,7 +53,7 @@ function recordRoutes() {
         path="owners/:id/edit"
         element={<RecordForm key="owner-edit" kind="owner" />}
       />
-      <Route path="pets" element={<Directory kind="pets" />} />
+      <Route path="pets" element={<Directory key="pets" kind="pets" />} />
       <Route
         path="pets/new"
         element={<RecordForm key="pet-new" kind="pet" />}

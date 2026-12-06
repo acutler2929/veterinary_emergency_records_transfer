@@ -55,7 +55,7 @@ describe('shared branding and identification', () => {
     expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeInTheDocument();
     expect(screen.getByText('Welcome to VERT', { exact: true })).toBeInTheDocument();
     expect(screen.queryByText('Care workspace')).not.toBeInTheDocument();
-    await screen.findAllByText('Morgan, Mochi, 555-0104');
+    await screen.findByRole('heading', { name: 'Search for a patient or owner' });
   });
 
   it('formats separate names and preserves legacy full names without guessing', () => {
@@ -90,9 +90,8 @@ describe('shared branding and identification', () => {
   ])('searches loaded relationship data at %s for %s', async (path, query, link) => {
     const user = userEvent.setup();
     render(<TestApp path={path} user={null} />);
-    await screen.findByRole('link', { name: link });
     await user.type(screen.getByRole('searchbox'), query);
-    expect(screen.getByRole('link', { name: link })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: link })).toBeInTheDocument();
   });
 
   it('joins dashboard owners by ID for phone and name lookup without denormalized pet fields', async () => {
@@ -102,9 +101,9 @@ describe('shared branding and identification', () => {
       owners: [{ id: 19, first_name: 'John', last_name: 'Smith', phone: '269-555-1234' }],
     });
     render(<TestApp />);
-    await screen.findByRole('link', { name: /^Smith, Buddy, 269-555-1234/ });
+    await screen.findByRole('heading', { name: 'Search for a patient or owner' });
     await user.type(screen.getByRole('searchbox'), '269-555-1234');
-    expect(screen.getByRole('link', { name: /^Smith, Buddy, 269-555-1234/ })).toHaveAttribute('href', '/pets/90');
+    expect(await screen.findByRole('link', { name: /^Smith, Buddy, 269-555-1234/ })).toHaveAttribute('href', '/pets/90');
     expect(screen.getByRole('link', { name: /Smith, John, 269-555-1234/ })).toHaveAttribute('href', '/owners/19');
   });
 

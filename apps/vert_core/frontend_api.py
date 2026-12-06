@@ -431,7 +431,12 @@ def clinic_response(request, pk):
 #views
 @endpoint("dashboard", "GET")
 def dashboard(request):
-    return JsonResponse(shapes.dashboard(request))
+    clinic_id = None
+    if "clinic_id" in request.GET:
+        clinic_id = shapes.as_id(request.GET["clinic_id"])
+        if clinic_id is None or not access.records(request, Clinic).filter(pk=clinic_id).exists():
+            return not_found()
+    return JsonResponse(shapes.dashboard(request, clinic_id))
 
 @endpoint("options", "GET")
 def options(request):

@@ -305,6 +305,13 @@ main#main-content {
   gap: 10px;
   flex-wrap: wrap;
 }
+.clinic-scope {
+  width: 14rem;
+  max-width: 100%;
+}
+.clinic-scope + .button {
+  align-self: flex-end;
+}
 .button {
   display: inline-flex;
   align-items: center;

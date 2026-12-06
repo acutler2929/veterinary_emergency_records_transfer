@@ -114,7 +114,9 @@ function archive(resource) {
 
 // Django scopes each read and checks the role, version, and payload on writes.
 export const recordsApi = {
-  dashboard: () => request(recordPath('dashboard')),
+  dashboard: (clinicId) => request(recordPath('dashboard') + (
+    clinicId ? `?${new URLSearchParams({ clinic_id: clinicId })}` : ''
+  )),
   owners: () => request(recordPath('owners')),
   owner: (id) => request(recordPath('owners', id)),
   saveOwner: save('owners'),
