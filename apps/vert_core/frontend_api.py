@@ -4,14 +4,15 @@ through services.py with the signed-in account as the actor.
 """
 import functools
 import json
+from django.contrib.auth import get_user_model
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
-from django.http import JsonResponse
+from django.http import FileResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
-from . import access, services
+from . import access, pet_photos, services
 from . import frontend_records as shapes
 from .models import Clinic, Medication, Owner, Pet, Visit
 
@@ -26,6 +27,9 @@ def message(status, text, errors=None):
 
 def bad_body(text):
     return message(400, text, {"__all__": [{"message": text}]})
+
+def forbidden():
+    return message(403, "This account is not allowed to do that.")
 
 def not_found():
     return message(404, "That record was not found.")
@@ -48,7 +52,7 @@ def endpoint(resource, *methods):
             else:
                 allowed = access.can_write(request, resource)
             if not allowed:
-                return message(403, "This account is not allowed to do that.")
+                return forbidden()
             return view(request, *args, **kwargs)
         return never_cache(csrf_protect(checked))
     return wrap
@@ -101,6 +105,9 @@ def save(request, writer, names, respond, row=None):
                 row = lock_record(request, row)
                 if row is None:
                     return not_found()
+                # Everyone can look records up, but only some may change them (see access.can_edit).
+                if not access.can_edit(request, row):
+                    return forbidden()
                 conflict = check_version(row, body)
                 if conflict:
                     return conflict
@@ -135,6 +142,8 @@ def archive(request, row):
             row = lock_record(request, row)
             if row is None:
                 return not_found()
+            if not access.can_archive(request, row):
+                return forbidden()
             if body.keys() - {"updated_at"}:
                 return bad_body("Only the previous version can be submitted with an archive.")
             conflict = check_version(row, body)
@@ -149,7 +158,8 @@ def archive(request, row):
 
 
 def clinic_for_new_record(request, body, owner=None):
-    clinics = access.records(request, Clinic)
+    # New records go in a clinic the person works at (admins: any clinic), not just any clinic they can see.
+    clinics = access.for_request(request).home_clinics()
     if body.get("clinic_id") not in (None, ""):
         return shapes.related(body, "clinic_id", clinics)
     assigned = access.for_request(request).clinic_id
@@ -175,6 +185,10 @@ OWNER_NAMES = {"first_name": "name", "last_name": "name"}
 
 def write_owner(request, body, row):
     shapes.refuse_unknown(body, OWNER_FIELDS | {"name", "clinic_id"})
+    self_service = access.for_request(request).owner_id is not None
+    if self_service and "notes" in body:
+        # Owner notes are the clinic's; a pet owner edits only their own contact details (ADR-0050).
+        raise shapes.error("notes", "Only your clinic can change these notes.")
     values = shapes.texts(body, OWNER_FIELDS)
     if "name" in body and not {"first_name", "last_name"} <= set(body):
         parts = shapes.text(body, "name").strip().rsplit(maxsplit=1)  # split at the last space
@@ -196,7 +210,19 @@ def write_owner(request, body, row):
     if row is None:
         return services.create_owner(actor=request.user, clinic=clinic_for_new_record(request, body), **values)
     fixed_association(body, "clinic_id", row.clinic_id)
-    return services.update_owner(row, actor=request.user, **values)
+    saved = services.update_owner(row, actor=request.user, **values)
+    if self_service and saved.user_id == request.user.pk:
+        sync_sign_in_email(request.user, saved.email)
+    return saved
+
+def sync_sign_in_email(account, email):
+    """A pet owner who changes the email on their record signs in with the new one."""
+    if account.email.lower() == email.lower():
+        return
+    if email and get_user_model().objects.exclude(pk=account.pk).filter(email__iexact=email).exists():
+        raise shapes.error("email", "Another account already uses this email.")
+    account.email = email
+    account.save(update_fields=["email"])
 
 def owner_response(request, pk):
     return shapes.owner_detail(request, access.records(request, Owner).get(pk=pk))
@@ -276,8 +302,9 @@ def critical_values(body, row):
 
 def write_pet(request, body, row):
     shapes.refuse_unknown(body, PET_FIELDS)
+    # A photo path is never taken from JSON; photos arrive only as uploads to pets/<id>/photo/.
     if body.get("photo") is not None:
-        raise shapes.error("photo", "Photo upload is not available yet.")
+        raise shapes.error("photo", "Upload the photo with the pet's photo button.")
     values = shapes.texts(body, {"name", "breed", "color_markings", "notes", "age"})
     for key in {"species", "sex", "reproductive_status", "microchip_status"} & set(body):
         values[key] = "unknown" if key != "species" and body[key] is None else shapes.choice(body, key)
@@ -344,6 +371,16 @@ def derived_reason(body, values, row):
         raise shapes.error("presenting_concern", "Enter the presenting concern.")
     return reason
 
+def visit_clinician(request, body, clinic):
+    """The vet for a new visit: an active, approved veterinarian at the visit's clinic.
+    A vet who leaves it out is the vet; anyone else (clinic staff, admins) must choose one."""
+    vets = shapes.clinicians(request).filter(profile__clinic=clinic)
+    if body.get("clinician_id") is None:
+        if vets.filter(pk=request.user.pk).exists():
+            return request.user
+        raise shapes.error("clinician_id", "Choose the veterinarian for this visit.")
+    return shapes.related(body, "clinician_id", vets)
+
 def write_visit(request, body, row):
     shapes.refuse_unknown(body, VISIT_FIELDS)
     values = shapes.texts(body, VISIT_TEXT)
@@ -352,15 +389,15 @@ def write_visit(request, body, row):
     if row is None:
         values["pet"] = shapes.related(body, "pet_id", access.records(request, Pet))
         assignment = access.for_request(request)
+        if not assignment.can_add_visit(values["pet"]):
+            raise shapes.error("pet_id", "This pet belongs to another clinic. Visits can only be added for your clinic's patients.")
         if assignment.is_admin:
             values["clinic"] = clinic_for_new_record(request, body)
         else:
             if body.get("clinic_id") is not None:
                 fixed_association(body, "clinic_id", assignment.clinic_id)
-            values["clinic"] = shapes.related({"clinic_id": assignment.clinic_id}, "clinic_id", assignment.clinics())
-        if body.get("clinician_id") is not None:
-            fixed_association(body, "clinician_id", request.user.pk)
-        values["clinician"] = request.user
+            values["clinic"] = shapes.related({"clinic_id": assignment.clinic_id}, "clinic_id", assignment.home_clinics())
+        values["clinician"] = visit_clinician(request, body, values["clinic"])
         pet_id = values["pet"].pk
     else:
         fixed_association(body, "pet_id", row.pet_id)
@@ -403,7 +440,8 @@ def write_medication(request, body, row):
     if "visit_id" in body:
         visit = None
         if body["visit_id"] is not None:
-            visit = shapes.related(body, "visit_id", access.records(request, Visit).filter(pet_id=pet_id))
+            # Only a visit the person may edit (a vet: their own clinic's) can take a medication.
+            visit = shapes.related(body, "visit_id", access.for_request(request).editable_visits().filter(pet_id=pet_id))
         values["visit"] = visit
     if body.get("catalog_id") not in (None, ""):
         from apps.medication_catalog.views import resolve_selection
@@ -440,6 +478,8 @@ def options(request):
 @endpoint("owners", "GET", "POST")
 def owners(request):
     if request.method == "POST":
+        if not access.for_request(request).can_create("owners"):
+            return forbidden()
         return save(request, write_owner, OWNER_NAMES, owner_response)
     rows = access.records(request, Owner).order_by("last_name", "first_name", "pk")
     return JsonResponse([{**shapes.owner_item(row), **shapes.audit_fields(request, row, "owners")} for row in rows], safe=False)
@@ -474,6 +514,45 @@ def pet(request, pk):
         return archive(request, row)
     return JsonResponse(shapes.pet_detail(request, row))
 
+@never_cache
+@csrf_protect
+def pet_photo(request, pk):
+    """GET sends the photo to anyone who can open the pet. POST (one file in the form field "photo") replaces it
+    and DELETE removes it, for vets, admins and the pet's own owners (ADR-0048). Both answer with the pet."""
+    if request.method not in ("GET", "POST", "DELETE"):
+        response = message(405, "This method is not allowed here.")
+        response["Allow"] = "GET, POST, DELETE"
+        return response
+    if not request.user.is_authenticated:
+        return message(401, "Sign in to see records.")
+    if not access.can_read(request, "pets"):
+        return forbidden()
+    pet = find(access.records(request, Pet), pk)
+    if pet is None:
+        return not_found()
+    if request.method == "GET":
+        handle = pet_photos.open_photo(pet.photo)
+        if handle is None:
+            return not_found()
+        response = FileResponse(handle, content_type="image/jpeg")
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+    if not access.can_change_photo(request, pet):
+        return forbidden()
+    upload = None
+    if request.method == "POST":
+        if int(request.META.get("CONTENT_LENGTH") or 0) > pet_photos.MAX_BYTES + MAX_BODY_BYTES:
+            return message(400, "Check the photo.", {"photo": [{"message": "Choose a photo of 10 MB or less."}]})
+        files = request.FILES.getlist("photo")
+        if len(files) != 1 or set(request.FILES) != {"photo"}:
+            return message(400, "Check the photo.", {"photo": [{"message": "Choose one photo."}]})
+        upload = files[0]
+    try:
+        pet = services.set_pet_photo(pet, upload, actor=request.user)
+    except ValidationError as error:
+        return message(400, "Check the photo.", field_errors(error, {}, {}))
+    return JsonResponse(pet_response(request, pet.pk))
+
 @endpoint("clinics", "GET", "POST")
 def clinics(request):
     if request.method == "POST":
@@ -494,7 +573,7 @@ def clinic(request, pk):
 def visits(request):
     if request.method == "POST":
         assignment = access.for_request(request)
-        if assignment.is_admin and not assignment.clinics().exists():
+        if assignment.is_admin and not assignment.home_clinics().exists():
             return message(403, "An active clinic is required to create a visit.")
         return save(request, write_visit, VISIT_NAMES, visit_response)
     rows = shapes.visit_rows(access.records(request, Visit)).order_by("-occurred_at", "-pk")

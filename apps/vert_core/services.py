@@ -392,6 +392,26 @@ def update_owner(owner, *, actor, first_name=UNSET, last_name=UNSET, phone=UNSET
 # Pet columns update_pet accepts. Health states change through set_health (R2), owners through link_owner (R1).
 PET_UPDATE_FIELDS = (PET_OPTIONAL_FIELDS - {"allergies_state", "chronic_conditions_state"}) | {"name", "species", "date_of_birth"}
 
+def set_pet_photo(pet, photo, *, actor):
+    """Give the pet a new photo (an uploaded file), or remove it with photo=None, and return the pet.
+    The photo is checked and cleaned first; the old file is deleted only once the change is saved."""
+    from . import pet_photos
+
+    content = pet_photos.clean_photo(photo) if photo is not None else None
+    with transaction.atomic():
+        row = lock_for_update(Pet, pet, "pet")
+        old = row.photo
+        new = pet_photos.save_photo(content) if content is not None else ""
+        try:
+            row = update_pet(row, actor=actor, photo=new)
+        except Exception:
+            pet_photos.delete_photo(new)
+            raise
+        if old and old != new:
+            transaction.on_commit(lambda: pet_photos.delete_photo(old))
+    return row
+
+
 @transaction.atomic
 def update_pet(pet, *, actor, **fields):
     """Change only the pet columns passed, on the locked row, and return it.

@@ -18,7 +18,7 @@ RECENT_RECORD_DAYS = 30
 PROCEDURE_LIMIT = 5
 AGE_PATTERN = re.compile(r"(\d+)\s+(year|month|week)s?", re.IGNORECASE)
 # Keys a detail response returns. A form may send them back; they are ignored, never saved.
-READ_ONLY_KEYS = {"id", "owner_name", "pet_name", "clinic_name", "clinician_name", "author", "updated_at", "active", "visits", "medications", "pets", "photo_url", "permissions"}
+READ_ONLY_KEYS = {"id", "owner_name", "pet_name", "clinic_name", "clinician_name", "author", "updated_at", "active", "visits", "medications", "pets", "photo_url", "permissions", "can_add_visit", "can_change_photo", "age_label", "sex_label"}
 DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 BIGINT_MAX = 2 ** 63 - 1  # a larger id can't name a row, and PostgreSQL would refuse to compare it
 
@@ -98,10 +98,10 @@ def pet_detail_rows(request, pets):
 
 #shapes
 def audit_fields(request, record, resource):
-    update = access.can_write(request, resource)
+    update = access.can_edit(request, record)
     return {
         "updated_at": when(record.updated_at),
-        "permissions": {"update": update, "edit": update, "archive": update and resource != "clinics"},
+        "permissions": {"update": update, "edit": update, "archive": access.can_archive(request, record)},
     }
 
 
@@ -126,6 +126,17 @@ def owner_detail(request, owner):
     )
     return data
 
+def photo_url(pet):
+    """A checked address, not a public file link; the file name changes with every new photo (ADR-0048)."""
+    return f"/api/frontend/pets/{pet.pk}/photo/?v={pet.photo.rsplit('/', 1)[-1][:8]}" if pet.photo else None
+
+def age_label(pet):
+    """The pet's age for lists, e.g. "4 years" or "About 2 years"; "" when nothing is recorded."""
+    if pet.date_of_birth:
+        age = age_text(pet.date_of_birth, timezone.localdate())
+        return f"About {age}" if pet.is_birth_date_estimated else age
+    return pet.age or ""
+
 def pet_item(pet):
     link = pet.primary_links[0] if pet.primary_links else None
     owner = link.owner if link else None
@@ -137,6 +148,7 @@ def pet_item(pet):
         "owner_last_name": owner.last_name if owner else "",
         "owner_phone": owner.phone if owner else "",
         "microchip_id": pet.microchip_id, "species_label": pet.get_species_display(), "clinic_id": pet.clinic_id,
+        "photo_url": photo_url(pet), "age_label": age_label(pet), "sex_label": pet.get_sex_display(),
     }
 
 def procedures_text(visits):
@@ -169,6 +181,7 @@ def pet_detail(request, pet):
     data = pet_item(pet)
     data.update({
         **audit_fields(request, pet, "pets"),
+        "can_add_visit": access.can_add_visit(request, pet),
         "date_of_birth": day(pet.date_of_birth),
         "is_birth_date_estimated": pet.is_birth_date_estimated,
         "age": shown_age(pet),
@@ -177,7 +190,7 @@ def pet_detail(request, pet):
         "sex": pet.sex, "sex_label": pet.get_sex_display(),
         "reproductive_status": pet.reproductive_status, "reproductive_status_label": pet.get_reproductive_status_display(),
         "microchip_status": pet.microchip_status, "color_markings": pet.color_markings, "notes": pet.notes,
-        "photo_url": None,  # photo upload is a later task
+        "can_change_photo": access.can_change_photo(request, pet),
         "critical": critical(pet),
         "ownerships": [{"owner_id": link.owner_id, "is_primary": link.is_primary} for link in pet.primary_links],
         "visits": [visit_item(visit) for visit in pet.open_visits],
@@ -242,11 +255,22 @@ def medication_detail(request, medication):
 def dashboard(request):
     now = timezone.now()
     cutoff = now - datetime.timedelta(days=RECENT_RECORD_DAYS)
+    assignment = access.for_request(request)
     pets = access.records(request, Pet)
     visits = access.records(request, Visit)
     medications = access.records(request, Medication)
+    owners = access.records(request, Owner)
+    upcoming_from = visits
+    # Vets and front desk can look up every clinic, but their dashboard stays on their own clinic:
+    # its patients and their owners, and upcoming visits (a vet's own; the whole clinic's for front desk).
+    if assignment.clinic_id is not None and not assignment.is_admin:
+        pets = pets.filter(clinic_id=assignment.clinic_id)
+        visits = visits.filter(clinic_id=assignment.clinic_id)
+        medications = medications.filter(pet__clinic_id=assignment.clinic_id)
+        owners = owners.filter(clinic_id=assignment.clinic_id)  # a pet's owners are always at the pet's clinic
+        upcoming_from = visits.filter(clinician_id=request.user.pk) if assignment.is_vet else visits
     patient_summaries = {pet.pk: pet_item(pet) for pet in with_primary_owner(request, pets).order_by("name", "pk")}
-    upcoming = visit_rows(visits).filter(status__in=OPEN_STATUSES, occurred_at__gte=now).order_by("occurred_at", "pk")
+    upcoming = visit_rows(upcoming_from).filter(status__in=OPEN_STATUSES, occurred_at__gte=now).order_by("occurred_at", "pk")
     upcoming_visits = [visit_item(visit) for visit in upcoming]
     recent_count = pets.filter(
         Q(updated_at__gt=cutoff)
@@ -259,7 +283,7 @@ def dashboard(request):
         "upcoming_visit_count": len(upcoming_visits),
         "recent_record_count": recent_count,
         "recent_records": personal_recent_records(request, pets, visits, medications, patient_summaries, cutoff),
-        "owners": [owner_item(owner) for owner in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
+        "owners": [owner_item(owner) for owner in owners.order_by("last_name", "first_name", "pk")],
     }
 
 
@@ -313,15 +337,15 @@ def clinicians(request):
     """Active, approved veterinarians in clinics visible to the requester."""
     accounts = get_user_model().objects.filter(
         is_active=True, profile__role=Profile.Role.VETERINARIAN, profile__approved_at__lte=timezone.now(),
-        profile__clinic__in=access.records(request, Clinic),
+        profile__clinic__in=access.for_request(request).home_clinics(),
     )
     return accounts.select_related("profile") if access.can_write(request, "visits") else accounts.none()
 
 def options(request):
     assignment = access.for_request(request)
-    clinics = list(assignment.clinics().order_by("name", "pk"))
+    clinics = list(assignment.home_clinics().order_by("name", "pk"))
     visit_assignment = None
-    if assignment.can_write and clinics:
+    if assignment.can_write_resource("visits") and clinics:
         clinic = clinics[0] if len(clinics) == 1 else None
         visit_assignment = {
             "clinic_id": clinic.pk if clinic else None,
@@ -329,7 +353,7 @@ def options(request):
             "clinician_id": request.user.pk,
             "clinician_name": person(request.user),
         }
-    visits = access.records(request, Visit).select_related("pet").order_by("-occurred_at", "-pk")
+    visits = assignment.editable_visits().select_related("pet").order_by("-occurred_at", "-pk")
     return {
         "owners": [owner_item(o) for o in access.records(request, Owner).order_by("last_name", "first_name", "pk")],
         "pets": [pet_item(p) for p in with_primary_owner(request, access.records(request, Pet)).order_by("name", "pk")],
