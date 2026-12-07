@@ -80,7 +80,7 @@ describe('record input integrity', () => {
     const errors = validate(formDefinitions.visit.fields, {});
     expect(errors).toHaveProperty('pet_id');
     expect(errors).toHaveProperty('clinic_id');
-    expect(errors).not.toHaveProperty('clinician_id');
+    expect(errors).toHaveProperty('clinician_id');
     expect(errors).toHaveProperty('status');
     expect(
       validate(formDefinitions.pet.fields, { photo: { type: 'image/svg+xml' } })

@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { AuthContext } from '../context/AuthContext';
 import { initialValues, editValues } from '../forms/RecordForm';
@@ -40,6 +40,17 @@ function dragMenuItem(label, targetLabel) {
 }
 
 describe('shared branding and identification', () => {
+  it.each([
+    [{ id: 1, name: 'Elena Marsh', role: 'veterinarian', clinic_name: 'Lakeshore Animal Hospital' }, 'Lakeshore Animal Hospital'],
+    [{ id: 2, name: 'Site Admin', role: 'admin', clinic_name: null }, 'All clinics'],
+  ])('welcomes the signed-in person by name with their clinic underneath', async (user, clinic) => {
+    vi.spyOn(recordsApi, 'dashboard').mockResolvedValue({ patients: [], owners: [], upcoming_visits: [], recent_records: [] });
+    render(<TestApp user={user} />);
+    expect(await screen.findByRole('heading', { name: `Welcome, ${user.name}`, level: 1 })).toBeInTheDocument();
+    expect(screen.getByText(clinic, { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Dashboard', level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByText('Welcome to VERT')).not.toBeInTheDocument();
+  });
   it('shares the full text logo across login and sidebar and uses the exact slogan', async () => {
     const view = render(<TestApp path="/login" user={null} />);
     const brandName = 'VERT Veterinary Emergency Record Transfer';
@@ -55,7 +66,7 @@ describe('shared branding and identification', () => {
     expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeInTheDocument();
     expect(screen.getByText('Welcome to VERT', { exact: true })).toBeInTheDocument();
     expect(screen.queryByText('Care workspace')).not.toBeInTheDocument();
-    await screen.findAllByText('Morgan, Mochi, 555-0104');
+    await screen.findByText('Search for a patient or owner');
   });
 
   it('formats separate names and preserves legacy full names without guessing', () => {
@@ -90,7 +101,8 @@ describe('shared branding and identification', () => {
   ])('searches loaded relationship data at %s for %s', async (path, query, link) => {
     const user = userEvent.setup();
     render(<TestApp path={path} user={null} />);
-    await screen.findByRole('link', { name: link });
+    await screen.findByRole('heading', { name: /^Search pet (owners|records)$/ });
+    expect(screen.queryByRole('link', { name: link })).not.toBeInTheDocument();
     await user.type(screen.getByRole('searchbox'), query);
     expect(screen.getByRole('link', { name: link })).toBeInTheDocument();
   });
@@ -102,7 +114,8 @@ describe('shared branding and identification', () => {
       owners: [{ id: 19, first_name: 'John', last_name: 'Smith', phone: '269-555-1234' }],
     });
     render(<TestApp />);
-    await screen.findByRole('link', { name: /^Smith, Buddy, 269-555-1234/ });
+    await screen.findByText('Search for a patient or owner');
+    expect(screen.queryByRole('link', { name: /^Smith, Buddy, 269-555-1234/ })).not.toBeInTheDocument();
     await user.type(screen.getByRole('searchbox'), '269-555-1234');
     expect(screen.getByRole('link', { name: /^Smith, Buddy, 269-555-1234/ })).toHaveAttribute('href', '/pets/90');
     expect(screen.getByRole('link', { name: /Smith, John, 269-555-1234/ })).toHaveAttribute('href', '/owners/19');
@@ -195,6 +208,185 @@ describe('dog adoption and photograph handling', () => {
       expect(document.querySelector('.pet-photo img')).toBeNull();
     },
   );
+});
+
+describe('pet owner dashboard', () => {
+  const owner = { id: 7, name: 'Robin Example', role: 'pet_owner', clinic_name: null, owner_id: 44 };
+  // What the server sends a pet owner (access.permissions): read their own records, no clinics, no edits.
+  const ownerPermissions = { dashboard_read: true, owners_read: true, pets_read: true, visits_read: true, medications_read: true, clinics_read: false };
+  const ownRecord = {
+    id: 44, first_name: 'Robin', last_name: 'Example', phone: '+12695550142', email: 'robin@example.test',
+    address: '1 Fictional Way', emergency_contact_name: 'Kit Example', emergency_contact_phone: '',
+    permissions: { update: true, edit: true, archive: false }, pets: [],
+  };
+  beforeEach(() => {
+    vi.spyOn(recordsApi, 'owner').mockResolvedValue(ownRecord);
+  });
+
+  it('shows only the owner\'s pets as cards that open the pet record, and their upcoming visits', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recordsApi, 'dashboard').mockResolvedValue({
+      patients: [
+        { id: 31, name: 'Juniper', species: 'dog', species_label: 'Dog', breed: 'Beagle', age_label: '6 years', sex_label: 'Female', photo_url: '/api/frontend/pets/31/photo/?v=ab12cd34' },
+        { id: 32, name: 'Pip', species: 'cat', species_label: 'Cat', breed: '', age_label: 'About 4 years', sex_label: 'Unknown', photo_url: null },
+      ],
+      owners: [],
+      upcoming_visits: [{ id: 501, pet_name: 'Juniper', occurred_at: '2027-01-08T13:00:00Z', status_label: 'Scheduled', clinician_name: 'Elena Marsh', clinic_name: 'Lakeside Clinic' }],
+      upcoming_visit_count: 1,
+    });
+    const pet = vi.spyOn(recordsApi, 'pet').mockResolvedValue({ id: 31, name: 'Juniper', visits: [], medications: [] });
+    render(<TestApp user={owner} permissions={ownerPermissions} />);
+    expect(await screen.findByRole('heading', { name: 'Welcome, Robin Example', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText('Care for all the family, Juniper and Pip')).toBeInTheDocument();
+    const myPets = screen.getByRole('heading', { name: 'My pets' }).closest('section');
+    expect(within(myPets).getByRole('link', { name: /All records/ })).toHaveAttribute('href', '/pets');
+    const cards = within(myPets).getAllByRole('link').filter((link) => link.classList.contains('owner-pet-card'));
+    expect(cards.map((card) => card.getAttribute('href'))).toEqual(['/pets/31', '/pets/32']);
+    expect(cards[0]).toHaveTextContent('Juniper');
+    expect(cards[0]).toHaveTextContent('Dog · Beagle');
+    expect(cards[0]).toHaveTextContent('6 years · Female');
+    expect(cards[0].querySelector('img')).toHaveAttribute('src', '/api/frontend/pets/31/photo/?v=ab12cd34');
+    expect(cards[1]).toHaveTextContent('About 4 years');
+    expect(cards[1]).not.toHaveTextContent('Unknown');
+    expect(cards[1].querySelector('img')).toBeNull();
+    const visits = screen.getByRole('heading', { name: 'Upcoming visits' }).closest('section');
+    expect(within(visits).getByRole('link', { name: /Juniper/ })).toHaveAttribute('href', '/visits/501');
+    expect(within(visits).getByText('Elena Marsh · Lakeside Clinic')).toBeInTheDocument();
+    expect(within(myPets).queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByText('Current patients')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Patients of all species/ })).toBeInTheDocument();
+    const info = screen.getByRole('heading', { name: 'My information' }).closest('section');
+    expect(await within(info).findByText('Robin Example')).toBeInTheDocument();
+    expect(within(info).getByText('+1 (269) 555-0142')).toBeInTheDocument();
+    expect(within(info).getByText('1 Fictional Way')).toBeInTheDocument();
+    expect(within(info).getByText('Kit Example')).toBeInTheDocument();
+    expect(within(info).getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/owners/44/edit');
+    expect(recordsApi.owner).toHaveBeenCalledWith(44);
+    expect(menuLabels()).toEqual(['Dashboard', 'My account', 'Pet Records', 'Visits']);
+    const nav = within(screen.getByRole('navigation', { name: 'Main navigation' }));
+    expect(nav.getByRole('link', { name: 'My account' })).toHaveAttribute('href', '/owners/44');
+    await user.click(cards[0]);
+    expect(await screen.findByRole('heading', { name: /Juniper/, level: 1 })).toBeInTheDocument();
+    expect(pet).toHaveBeenCalledWith('31');
+  });
+
+  it('lists the owner\'s pet records at once, without typing first', async () => {
+    vi.spyOn(recordsApi, 'pets').mockResolvedValue([
+      { id: 31, name: 'Juniper', owner_last_name: 'Example', owner_first_name: 'Robin', owner_phone: '+12695550142' },
+    ]);
+    render(<TestApp path="/pets" user={owner} permissions={ownerPermissions} />);
+    expect(await screen.findByRole('link', { name: /View Example, Juniper/ })).toHaveAttribute('href', '/pets/31');
+    expect(screen.queryByText(/Type a pet name/)).not.toBeInTheDocument();
+  });
+
+  it('opens the owner\'s Visits tab with the 5 latest, and typing a pet name shows all of its visits', async () => {
+    const user = userEvent.setup();
+    const visit = (id, pet_name) => ({ id, pet_name, occurred_at: `2026-0${(id % 9) + 1}-01T10:00:00Z`, status: 'completed' });
+    vi.spyOn(recordsApi, 'visits').mockResolvedValue([
+      visit(1, 'Kona'), visit(2, 'Gracie'), visit(3, 'Kona'), visit(4, 'Gracie'), visit(5, 'Kona'), visit(6, 'Gracie'), visit(7, 'Kona'),
+    ]);
+    render(<TestApp path="/visits" user={owner} permissions={ownerPermissions} />);
+    await screen.findByText('Showing the 5 latest of 7 visits. Type a pet\'s name to see all of its visits.');
+    expect(screen.getAllByRole('link', { name: /^View / })).toHaveLength(5);
+    await user.type(screen.getByRole('searchbox'), 'kona');
+    expect(screen.getAllByRole('link', { name: /^View Kona/ })).toHaveLength(4);
+    expect(screen.queryByRole('link', { name: /^View Gracie/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Showing the 5 latest/)).not.toBeInTheDocument();
+  });
+
+  it('lets the owner edit their own contact details, without the clinic\'s notes', async () => {
+    const user = userEvent.setup();
+    recordsApi.owner.mockResolvedValue({ ...ownRecord, notes: 'Clinic note.' });
+    vi.spyOn(recordsApi, 'options').mockResolvedValue({});
+    const save = vi.spyOn(recordsApi, 'saveOwner').mockResolvedValue({ id: 44 });
+    render(<TestApp path="/owners/44" user={owner} permissions={ownerPermissions} />);
+    await user.click(await screen.findByRole('link', { name: 'Edit my details' }));
+    expect(await screen.findByRole('heading', { name: 'Edit my account', level: 1 })).toBeInTheDocument();
+    await screen.findByDisplayValue('1 Fictional Way');
+    expect(screen.queryByRole('textbox', { name: /Owner notes/ })).not.toBeInTheDocument();
+    const address = screen.getByRole('textbox', { name: /Address/ });
+    await user.clear(address);
+    await user.type(address, '2 Fictional Way');
+    await user.click(screen.getByRole('button', { name: 'Save record' }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0]).toMatchObject({ address: '2 Fictional Way' });
+    expect(save.mock.calls[0][0]).not.toHaveProperty('notes');
+  });
+
+  it('explains when no pets are on the account', async () => {
+    vi.spyOn(recordsApi, 'dashboard').mockResolvedValue({ patients: [], owners: [], upcoming_visits: [] });
+    render(<TestApp user={owner} permissions={ownerPermissions} />);
+    expect(await screen.findByRole('heading', { name: 'No pets on your account yet' })).toBeInTheDocument();
+    expect(screen.queryByText(/Care for all the family/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No upcoming visits' })).toBeInTheDocument();
+  });
+});
+
+describe('pet photo upload (ADR-0048)', () => {
+  const photo = () => new File(['fictional'], 'biscuit.jpg', { type: 'image/jpeg' });
+
+  it('adds, then removes a photo after a confirmation, reloading the pet each time', async () => {
+    const user = userEvent.setup();
+    const load = vi.spyOn(recordsApi, 'pet')
+      .mockResolvedValueOnce({ id: 90, name: 'Buddy', photo_url: null, can_change_photo: true })
+      .mockResolvedValueOnce({ id: 90, name: 'Buddy', photo_url: '/api/frontend/pets/90/photo/?v=abc', can_change_photo: true })
+      .mockResolvedValueOnce({ id: 90, name: 'Buddy', photo_url: null, can_change_photo: true });
+    const upload = vi.spyOn(recordsApi, 'uploadPetPhoto').mockResolvedValue({ id: 90 });
+    const remove = vi.spyOn(recordsApi, 'removePetPhoto').mockResolvedValue({ id: 90 });
+    render(<TestApp path="/pets/90" />);
+    await screen.findByRole('button', { name: 'Add photo' });
+    const file = photo();
+    await user.upload(screen.getByLabelText('Choose a photo of Buddy'), file);
+    expect(upload).toHaveBeenCalledWith(90, file);
+    expect(await screen.findByRole('img', { name: 'Buddy, patient photograph' }))
+      .toHaveAttribute('src', '/api/frontend/pets/90/photo/?v=abc');
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(remove).toHaveBeenCalledWith(90);
+    expect(await screen.findByRole('button', { name: 'Add photo' })).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows the server message when a photo is refused', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({ id: 90, name: 'Buddy', photo_url: null, can_change_photo: true });
+    const refused = Object.assign(new Error('Check the photo.'), { errors: { photo: [{ message: 'Choose a photo of 10 MB or less.' }] } });
+    vi.spyOn(recordsApi, 'uploadPetPhoto').mockRejectedValue(refused);
+    render(<TestApp path="/pets/90" />);
+    await user.upload(await screen.findByLabelText('Choose a photo of Buddy'), photo());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a photo of 10 MB or less.');
+  });
+
+  it('opens the photo enlarged and closes it with Escape, Close or a click outside', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({ id: 90, name: 'Buddy', photo_url: '/api/frontend/pets/90/photo/?v=abc', can_change_photo: false });
+    render(<TestApp path="/pets/90" />);
+    const opener = await screen.findByRole('button', { name: /Buddy, patient photograph/ });
+    await user.click(opener);
+    const viewer = screen.getByRole('dialog', { name: 'Buddy, enlarged photo' });
+    expect(within(viewer).getByRole('img', { name: 'Buddy, enlarged patient photograph' }))
+      .toHaveAttribute('src', '/api/frontend/pets/90/photo/?v=abc');
+    expect(within(viewer).getByRole('button', { name: 'Close' })).toHaveFocus();
+    await user.click(within(viewer).getByRole('img'));
+    expect(screen.getByRole('dialog')).toBeInTheDocument(); // clicking the photo itself keeps it open
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+    await user.click(opener);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(opener);
+    await user.click(screen.getByRole('dialog'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('offers no photo buttons to someone who cannot change the photo', async () => {
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({ id: 90, name: 'Buddy', photo_url: '/api/frontend/pets/90/photo/?v=abc', can_change_photo: false });
+    render(<TestApp path="/pets/90" />);
+    await screen.findByRole('img', { name: 'Buddy, patient photograph' });
+    expect(screen.queryByRole('button', { name: /^(Add photo|Change photo|Remove)$/ })).not.toBeInTheDocument();
+  });
 });
 
 describe('browser navigation preferences', () => {

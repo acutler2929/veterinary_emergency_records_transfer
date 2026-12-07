@@ -1,11 +1,12 @@
 from django.utils.dateparse import parse_datetime
 
-from .models import Visit
+from .models import Profile, Visit
 from .tests_final_records import FinalRecordFixture
+from .tests_frontend_records import account
 
 
 class RecordMetamorphicTests(FinalRecordFixture):
-    def test_mr3_clinic_b_visit_leaves_clinic_a_list_and_count_unchanged(self):
+    def test_mr3_clinic_b_visit_leaves_clinic_a_dashboard_unchanged_but_is_found_in_lookup(self):
         self.client.force_login(self.provider_a)
         local = self.create_visit(self.pet_a)
         source_list = self.get_data("visits/")
@@ -15,12 +16,13 @@ class RecordMetamorphicTests(FinalRecordFixture):
 
         self.client.force_login(self.provider_b)
         other = self.create_visit(self.pet_b)
-        self.assertEqual([row["id"] for row in self.get_data("visits/")], [other["id"]])
+        self.assertEqual({row["id"] for row in self.get_data("visits/")}, {local["id"], other["id"]})
         self.assertEqual(self.get_data("dashboard/")["upcoming_visit_count"], 1)
         self.client.force_login(self.provider_a)
         followup_list = self.get_data("visits/")
         followup_dashboard = self.get_data("dashboard/")
-        self.assertEqual(followup_list, source_list)
+        # The Visits lookup covers every clinic; the dashboard stays on clinic A.
+        self.assertEqual({row["id"] for row in followup_list}, {local["id"], other["id"]})
         self.assertEqual(followup_dashboard["upcoming_visits"], source_dashboard["upcoming_visits"])
         self.assertEqual(followup_dashboard["upcoming_visit_count"], source_dashboard["upcoming_visit_count"])
 
@@ -30,9 +32,12 @@ class RecordMetamorphicTests(FinalRecordFixture):
         source = self.get_data("dashboard/")["recent_records"]
         self.assertEqual([(row["id"], row["record_id"]) for row in source], [(self.pet_a.pk, own["id"])])
 
-        self.client.force_login(self.teammate)
+        colleague = account("fixture-a-colleague", Profile.Role.VETERINARIAN, clinic=self.clinic_a)
+        self.client.force_login(colleague)
         self.assertEqual(self.get_data("dashboard/")["recent_records"], [])
-        teammate_visit = self.create_visit(self.pet_a2, status="completed", occurred_at=self.now.isoformat())
+        teammate_visit = self.create_visit(
+            self.pet_a2, status="completed", occurred_at=self.now.isoformat(), clinician_id=self.provider_a.pk,
+        )
         teammate_recent = self.get_data("dashboard/")["recent_records"]
         self.assertEqual([row["record_id"] for row in teammate_recent], [teammate_visit["id"]])
         self.client.force_login(self.provider_a)

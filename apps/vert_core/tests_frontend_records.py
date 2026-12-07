@@ -172,7 +172,7 @@ class FrontendRecordTests(TestCase):
                                         client=owner_client, csrf=owner_csrf).status_code, 403)
 
     def test_patch_and_archive_preserve_history_and_unknown_states(self):
-        self.client.force_login(self.staff)
+        self.client.force_login(self.provider)
         owner = self.create_owner()
         pet = self.create_pet(owner)
         owner_path = f"owners/{owner['id']}/"
@@ -256,7 +256,13 @@ class FrontendRecordTests(TestCase):
             "pet_id": pet["id"], "clinic_id": self.clinic.pk, "reason": "Checkup",
             "occurred_at": "2026-01-01T13:30",
         }).json()["errors"].keys(), {"occurred_at"})
-        self.assertEqual(self.client.get(f"{API}pets/{self.other_pet.pk}/").status_code, 404)
+        # Another clinic's patient can be looked up and edited, but not archived or given a visit.
+        other = self.client.get(f"{API}pets/{self.other_pet.pk}/")
+        self.assertEqual(other.status_code, 200)
+        self.assertEqual(other.json()["permissions"], {"update": True, "edit": True, "archive": False})
+        self.assertFalse(other.json()["can_add_visit"])
+        self.assertTrue(self.client.get(f"{API}pets/{pet['id']}/").json()["can_add_visit"])
+        self.assertEqual(self.json_write("delete", f"pets/{self.other_pet.pk}/").status_code, 403)
         self.assertFalse(Medication.objects.exists())
 
     def test_access_requires_approval_and_admin_can_choose_any_clinic(self):
@@ -293,8 +299,34 @@ class FrontendRecordTests(TestCase):
             "pet_id": self.other_pet.pk, "clinic_id": self.clinic.pk, "occurred_at": timezone.now().isoformat(),
             "reason": "Out of scope",
         }).json()["errors"].keys(), {"pet_id"})
-        self.assertEqual(self.client.get(API + "medications/", {"pet_id": self.other_pet.pk}).status_code, 404)
+        self.assertEqual(self.client.get(API + "medications/", {"pet_id": self.other_pet.pk}).status_code, 200)
+        self.assertFalse(Visit.objects.filter(pet=self.other_pet).exists())
         self.assertEqual(PetOwnership.objects.filter(pet_id=pet["id"], archived_at__isnull=True).count(), 1)
+
+    def test_front_desk_reads_every_clinic_and_edits_only_owner_information(self):
+        self.client.force_login(self.provider)
+        pet = self.create_pet(self.create_owner())
+        self.client.force_login(self.staff)
+        created = self.json_write("post", "owners/", {"first_name": "Front", "last_name": "Desk", "phone": "(269) 555-0199"})
+        self.assertEqual(created.status_code, 201, created.content)
+        owner = created.json()
+        self.assertEqual(self.json_write("patch", f"owners/{owner['id']}/", {"notes": "Desk note"}).status_code, 200)
+        other_owner_path = f"owners/{self.other_owner.pk}/"
+        self.assertEqual(self.json_write("patch", other_owner_path, {"notes": "Desk note"}).status_code, 200)
+        self.assertEqual(self.client.get(f"{API}pets/{self.other_pet.pk}/").status_code, 200)
+        self.assertFalse(self.client.get(f"{API}pets/{pet['id']}/").json()["permissions"]["update"])
+        for method, path, body in (
+            ("post", "pets/", {"owner_id": owner["id"], "name": "Desk pet", "species": "dog"}),
+            ("patch", f"pets/{pet['id']}/", {"notes": "Desk edit"}),
+            ("delete", f"pets/{pet['id']}/", {}),
+            ("delete", f"owners/{owner['id']}/", {}),
+            ("post", "medications/", {"pet_id": pet["id"], "name": "Desk", "directions": "Desk"}),
+            ("post", "visits/", {"pet_id": pet["id"], "reason": "Desk", "occurred_at": timezone.now().isoformat()}),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.json_write(method, path, body).status_code, 403)
+        self.assertIsNone(Owner.objects.get(pk=owner["id"]).archived_at)
+        self.assertFalse(Pet.objects.filter(name="Desk pet").exists())
 
     def test_secondary_owner_sees_own_contact_and_reassignment_archives_old_primary(self):
         self.client.force_login(self.provider)
@@ -349,3 +381,64 @@ class FrontendRecordTests(TestCase):
         data = self.client.get(f"{API}pets/{pet['id']}/").json()
         self.assertEqual([item["id"] for item in data["medications"]], [standalone.pk])
         self.assertEqual(self.client.get(f"{API}medications/{invalid.pk}/").status_code, 404)
+
+
+class OwnerSelfServiceTests(TestCase):
+    """ADR-0050: a pet owner edits their own contact details, and nothing else."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.clinic = Clinic.objects.create(name="Self-service Clinic")
+        cls.account = account("self-owner", Profile.Role.PET_OWNER)
+        cls.account.email = "self.owner@example.test"
+        cls.account.save()
+        cls.owner = Owner.objects.create(clinic=cls.clinic, user=cls.account, first_name="Robin", last_name="Self",
+                                         phone="+12695550150", email="self.owner@example.test", notes="Clinic note.")
+        cls.neighbour = Owner.objects.create(clinic=cls.clinic, first_name="Sam", last_name="Next", phone="+12695550151")
+        account("other-user", Profile.Role.PET_OWNER).__class__.objects.filter(username="other-user").update(
+            email="taken@example.test")
+
+    def setUp(self):
+        self.client.force_login(self.account)
+
+    def patch(self, owner, data):
+        return self.client.patch(f"{API}owners/{owner.pk}/", json.dumps(data), content_type="application/json")
+
+    def test_owner_edits_own_contact_details_and_signs_in_with_the_new_email(self):
+        detail = self.client.get(f"{API}owners/{self.owner.pk}/").json()
+        self.assertEqual(detail["permissions"], {"update": True, "edit": True, "archive": False})
+        session = self.client.get(f"{API}session/").json()
+        self.assertEqual(session["user"]["owner_id"], self.owner.pk)
+        self.assertTrue(session["permissions"]["owners_edit"])
+        self.assertFalse(session["permissions"]["owners_create"])
+        response = self.patch(self.owner, {
+            "phone": "(269) 555-0177", "address": "12 Fictional Lane", "email": "New.Address@example.test",
+            "emergency_contact_name": "Kit Self", "emergency_contact_phone": "269-555-0178",
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        self.owner.refresh_from_db()
+        self.account.refresh_from_db()
+        self.assertEqual((self.owner.phone, self.owner.address), ("+12695550177", "12 Fictional Lane"))
+        self.assertEqual(self.account.email, "new.address@example.test")
+        self.assertEqual(self.owner.notes, "Clinic note.")
+        self.client.logout()
+        signed_in = self.client.post(f"{API}login/", {"login": "new.address@example.test", "password": PASSWORD},
+                                     content_type="application/json")
+        self.assertEqual(signed_in.status_code, 200, signed_in.content)
+
+    def test_owner_cannot_change_notes_add_owners_archive_or_reach_other_owners(self):
+        refused = self.patch(self.owner, {"notes": "Changed by the owner"})
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(set(refused.json()["errors"]), {"notes"})
+        self.assertEqual(self.patch(self.neighbour, {"phone": "269-555-0199"}).status_code, 404)
+        created = self.client.post(f"{API}owners/", json.dumps({"first_name": "New", "last_name": "Owner"}),
+                                   content_type="application/json")
+        self.assertEqual(created.status_code, 403)
+        self.assertEqual(self.client.delete(f"{API}owners/{self.owner.pk}/").status_code, 403)
+        taken = self.patch(self.owner, {"email": "taken@example.test"})
+        self.assertEqual(taken.status_code, 400)
+        self.assertEqual(set(taken.json()["errors"]), {"email"})
+        self.owner.refresh_from_db()
+        self.assertEqual((self.owner.notes, self.owner.email), ("Clinic note.", "self.owner@example.test"))
+        self.assertIsNone(self.owner.archived_at)
+        self.assertFalse(Owner.objects.filter(first_name="New").exists())

@@ -50,14 +50,42 @@ class RecordScopeTests(TestCase):
             pet=cls.pet, visit=cls.other_visit, name="Outside clinic medication", directions="Recorded",
         )
 
-    def test_provider_sees_only_clinic_records(self):
+    def test_front_desk_looks_up_every_clinic_but_edits_only_owners(self):
         access = get_access(self.provider)
         self.assertTrue(access.can_write)
-        self.assertQuerySetEqual(access.owners(), [self.owner])
-        self.assertQuerySetEqual(access.pets(), [self.pet])
-        self.assertQuerySetEqual(access.visits(), [self.visit])
-        self.assertQuerySetEqual(access.medications(), [self.medication])
+        self.assertEqual(set(access.owners()), set(Owner.objects.all()))
+        self.assertEqual(set(access.pets()), {self.pet, self.other_pet})
+        self.assertEqual(set(access.visits()), {self.visit, self.other_visit})
+        self.assertEqual(set(access.medications()), set(Medication.objects.all()))
+        self.assertEqual(
+            {key for key, allowed in access.permissions.items() if allowed and key.endswith(("_create", "_edit"))},
+            {"owners_create", "owners_edit"},
+        )
+        self.assertTrue(access.can_edit(self.owner))
+        self.assertFalse(access.can_edit(self.pet))
+        self.assertFalse(access.can_edit(self.visit))
+        self.assertFalse(access.can_archive(self.owner))
+
+    def test_vet_edits_every_clinic_but_visits_and_archives_stay_in_their_clinic(self):
+        vet = get_user_model().objects.create_user(username="vet")
+        vet.profile.clinic = self.provider.profile.clinic
+        vet.profile.role = Profile.Role.VETERINARIAN
+        vet.profile.approved_at = timezone.now()
+        vet.profile.save()
+        access = get_access(vet)
+        self.assertEqual(set(access.pets()), {self.pet, self.other_pet})
         self.assertFalse(access.permissions["clinics_create"])
+        self.assertTrue(access.permissions["visits_create"])
+        outside_medication = Medication.objects.get(visit=self.other_visit)
+        self.assertTrue(access.can_edit(self.other_pet))
+        self.assertTrue(access.can_edit(self.visit))
+        self.assertFalse(access.can_edit(self.other_visit))
+        self.assertTrue(access.can_edit(self.medication))
+        self.assertFalse(access.can_edit(outside_medication))
+        self.assertTrue(access.can_archive(self.pet))
+        self.assertFalse(access.can_archive(self.other_pet))
+        self.assertFalse(access.can_archive(outside_medication))
+        self.assertEqual(set(access.editable_visits()), {self.visit})
 
     def test_unapproved_or_future_approval_has_no_access(self):
         for approved_at in (None, timezone.now() + timedelta(days=1)):

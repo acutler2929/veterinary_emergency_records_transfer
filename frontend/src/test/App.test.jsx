@@ -58,6 +58,83 @@ describe('provider navigation and integration states', () => {
     expect(within(procedures).queryByText('Scheduled procedure')).not.toBeInTheDocument();
     expect(within(procedures).queryByText('Annual exam')).not.toBeInTheDocument();
   });
+  it('shows the 3 newest visits and opens the rest from the visit history toggle', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({
+      id: 42,
+      name: 'Pepper',
+      visits: [1, 2, 3, 4, 5].map((n) => ({ id: n, status: 'completed', reason: `Visit reason ${n}` })),
+    });
+    renderApp('/pets/42');
+    const history = (await screen.findByRole('heading', { name: 'Visit history' })).closest('section');
+    expect(within(history).getAllByText(/^Visit reason/)).toHaveLength(3);
+    expect(within(history).queryByText('Visit reason 4')).not.toBeInTheDocument();
+    const toggle = within(history).getByRole('button', { name: /Show all 5 visits/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(within(history).getAllByText(/^Visit reason/)).toHaveLength(5);
+    expect(within(history).getByRole('link', { name: /Visit reason 5/ })).toHaveAttribute('href', '/visits/5');
+    await user.click(within(history).getByRole('button', { name: /Show fewer visits/ }));
+    expect(within(history).getAllByText(/^Visit reason/)).toHaveLength(3);
+  });
+  it('lists active medications first, each group by start date from earliest', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({
+      id: 42,
+      name: 'Pepper',
+      medications: [
+        { id: 1, name: 'Old stopped', active: false, status_label: 'Discontinued', started_on: '2024-01-10' },
+        { id: 2, name: 'Newer active', active: true, status_label: 'Active', started_on: '2026-05-01' },
+        { id: 3, name: 'Undated active', active: true, status_label: 'Active', started_on: null },
+        { id: 4, name: 'Older active', active: true, status_label: 'Active', started_on: '2025-02-03' },
+        { id: 5, name: 'Earlier stopped', active: false, status_label: 'Completed', started_on: '2023-06-20' },
+      ],
+    });
+    renderApp('/pets/42');
+    const card = (await screen.findByRole('heading', { name: 'Medication entries' })).closest('section');
+    const names = () => within(card).getAllByRole('link').map((link) => link.querySelector('strong')?.textContent).filter(Boolean);
+    expect(names()).toEqual(['Older active', 'Newer active', 'Undated active']);
+    const toggle = within(card).getByRole('button', { name: /Show 2 inactive/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(names()).toEqual(['Older active', 'Newer active', 'Undated active', 'Earlier stopped', 'Old stopped']);
+    await user.click(within(card).getByRole('button', { name: /Hide inactive/ }));
+    expect(names()).toEqual(['Older active', 'Newer active', 'Undated active']);
+  });
+  it('says there are no active medications when every entry is inactive', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({
+      id: 42,
+      name: 'Pepper',
+      medications: [{ id: 1, name: 'Old stopped', active: false, status_label: 'Completed', started_on: '2024-01-10' }],
+    });
+    renderApp('/pets/42');
+    const card = (await screen.findByRole('heading', { name: 'Medication entries' })).closest('section');
+    expect(within(card).getByText(/No active medications/)).toBeInTheDocument();
+    expect(within(card).queryByText('Old stopped')).not.toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: /Show 1 inactive/ }));
+    expect(within(card).getByText('Old stopped')).toBeInTheDocument();
+  });
+  it.each([
+    [true, 2],
+    [false, 0],
+  ])('shows Create visit only for a pet the vet can add visits to (can_add_visit %s)', async (canAddVisit, links) => {
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({ id: 42, name: 'Pepper', can_add_visit: canAddVisit, visits: [] });
+    renderApp('/pets/42', { permissions: { visits_create: true, pets_read: true } });
+    await screen.findByRole('heading', { name: 'Visit history' });
+    expect(screen.queryAllByRole('link', { name: /Create visit/ })).toHaveLength(links);
+  });
+  it('leaves the visit toggle off when a pet has 3 or fewer visits', async () => {
+    vi.spyOn(recordsApi, 'pet').mockResolvedValue({
+      id: 42,
+      name: 'Pepper',
+      visits: [1, 2, 3].map((n) => ({ id: n, status: 'completed', reason: `Visit reason ${n}` })),
+    });
+    renderApp('/pets/42');
+    const history = (await screen.findByRole('heading', { name: 'Visit history' })).closest('section');
+    expect(within(history).getAllByText(/^Visit reason/)).toHaveLength(3);
+    expect(within(history).queryByRole('button', { name: /visits/ })).not.toBeInTheDocument();
+  });
   it('redirects unauthenticated record requests to sign in', async () => {
     renderApp('/pets/42', { user: null });
     expect(
@@ -126,12 +203,15 @@ describe('provider navigation and integration states', () => {
       .mockResolvedValueOnce({ patients: [{ id: 12, name: 'Pepper' }], recent_records: [], upcoming_visits: [] });
     renderApp('/');
     expect(await screen.findByText('Temporary connection failure')).toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(3);
+    expect(screen.getAllByText('—')).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByRole('link', { name: /Pepper/ })).toHaveAttribute('href', '/pets/12');
+    expect(await screen.findByText('Search for a patient or owner')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Pepper/ })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox'), 'Pep');
+    expect(screen.getByRole('link', { name: /Pepper/ })).toHaveAttribute('href', '/pets/12');
     expect(dashboard).toHaveBeenCalledTimes(2);
   });
-  it('links recent authorized clinical activity to its record', async () => {
+  it('leaves recent records off the dashboard and puts the quick actions beside the counts', async () => {
     vi.spyOn(recordsApi, 'dashboard').mockResolvedValue({
       patients: [{ id: 12, name: 'Pepper' }],
       recent_records: [{
@@ -139,10 +219,14 @@ describe('provider navigation and integration states', () => {
         latest_clinical_activity: { type: 'visit', id: 55, name: 'Annual exam', date: '2026-12-02' },
       }],
     });
-    renderApp('/');
-    const activity = (await screen.findByText('Annual exam')).closest('a');
-    expect(activity).toHaveTextContent('Pepper');
-    expect(activity).toHaveAttribute('href', '/visits/55');
+    renderApp('/', {
+      permissions: { owners_create: true, pets_create: true, visits_create: true, clinics_read: true },
+    });
+    expect(await screen.findByText('Search for a patient or owner')).toBeInTheDocument();
+    expect(screen.queryByText('Annual exam')).not.toBeInTheDocument();
+    expect(screen.queryByText('Recent patient records')).not.toBeInTheDocument();
+    const actions = screen.getByRole('navigation', { name: 'Quick actions' });
+    expect(actions.closest('.stat-grid')).not.toBeNull();
   });
   it('uses clinic totals even when the dashboard lists are shorter or personal', async () => {
     vi.spyOn(recordsApi, 'dashboard').mockResolvedValue({
@@ -156,9 +240,7 @@ describe('provider navigation and integration states', () => {
     const upcoming = (await screen.findAllByText('Upcoming visits', { exact: true }))
       .find((element) => element.tagName === 'P');
     expect(within(upcoming.parentElement).getByText('8')).toBeInTheDocument();
-    const recent = screen.getByText('Recent records', { exact: true });
-    expect(within(recent.parentElement).getByText('12')).toBeInTheDocument();
-    expect(screen.getByText('No recent records available')).toBeInTheDocument();
+    expect(screen.queryByText('Recent records', { exact: true })).not.toBeInTheDocument();
   });
   it('keeps pet owner history readable and hides provider and archive actions', async () => {
     vi.spyOn(recordsApi, 'pet').mockResolvedValue({
@@ -193,7 +275,7 @@ describe('provider navigation and integration states', () => {
     expect(archive).toHaveBeenCalledWith(42, version);
     await user.click(screen.getByRole('button', { name: 'Confirm archive' }));
     expect(await screen.findByText('The pet was archived.')).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'No pet records available' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Search pet records' })).toBeInTheDocument();
     expect(pets).toHaveBeenCalledTimes(1);
   });
   it('keeps form input on failure and disables unsaved backend actions', async () => {
@@ -247,12 +329,14 @@ describe('provider navigation and integration states', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save record' })).toBeDisabled();
   });
-  it('filters sample owner lists and shows empty search results', async () => {
+  it('lists sample owners only after typing and shows empty search results', async () => {
     const user = userEvent.setup();
     renderApp('/preview/owners', { user: null });
-    expect(
-      await screen.findByRole('link', { name: 'View Morgan, Alex, 555-0104' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Search pet owners' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View Morgan, Alex, 555-0104' })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox'), 'Morgan');
+    expect(screen.getByRole('link', { name: 'View Morgan, Alex, 555-0104' })).toBeInTheDocument();
+    await user.clear(screen.getByRole('searchbox'));
     await user.type(screen.getByRole('searchbox'), 'missing');
     expect(screen.getByText('No matching records')).toBeInTheDocument();
   });
