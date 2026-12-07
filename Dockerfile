@@ -17,6 +17,8 @@ COPY scripts/ scripts/
 COPY templates/ templates/
 COPY vert/ vert/
 COPY --from=frontend /app/apps/vert_core/dist/ apps/vert_core/dist/
+# Pet photos (ADR-0048): the folder belongs to the app user, so the Docker volume mounted here is writable.
+RUN mkdir -p /app/media && chown 10001:10001 /app/media
 USER 10001:10001
 EXPOSE 8000
 CMD ["python", "manage.py", "runserver", "0.0.0.0:8000", "--noreload"]
