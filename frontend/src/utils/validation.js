@@ -1,3 +1,6 @@
+// The server refuses larger photos too (ADR-0048).
+export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
 export function isDog(species) {
   return typeof species === 'string' && species.trim().toLowerCase() === 'dog';
 }
@@ -62,6 +65,8 @@ export function validate(fields, values) {
       !['image/jpeg', 'image/png', 'image/webp'].includes(value.type)
     )
       errors[field.name] = 'Choose a JPEG, PNG, or WebP image.';
+    else if (field.type === 'file' && value.size > MAX_PHOTO_BYTES)
+      errors[field.name] = 'Choose a photo of 10 MB or less.';
   }
   for (const key of ['allergies', 'chronic_conditions', 'procedures']) {
     if (values[`${key}_state`] === 'recorded' && !values[key]?.trim())

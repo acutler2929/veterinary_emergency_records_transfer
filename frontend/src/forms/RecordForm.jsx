@@ -96,6 +96,20 @@ export default function RecordForm({ kind, publicForm = false }) {
   const chooseVisitClinic = Boolean(creatingVisit && visitAssignment && visitAssignment.clinic_id == null &&
     options.data.clinics?.length > 1);
   const hasVisitAssignment = visitAssignment?.clinic_id != null || chooseVisitClinic;
+  // A new visit's clinician is chosen from the vets at the visit's clinic: the admin's pick, or the user's own clinic.
+  const visitClinicId = creatingVisit
+    ? (chooseVisitClinic ? values.clinic_id : visitAssignment?.clinic_id) || ''
+    : '';
+  const vetAtClinic = (vetId, clinicId) => (options.data?.clinicians || []).some(
+    (vet) => String(vet.id) === String(vetId) && String(vet.clinic_id) === String(clinicId),
+  );
+  const ownVetId = vetAtClinic(visitAssignment?.clinician_id, visitClinicId)
+    ? String(visitAssignment.clinician_id)
+    : '';
+  useEffect(() => {
+    // A vet creating a visit at their own clinic starts with themselves chosen.
+    if (ownVetId) setValues((current) => (current.clinician_id ? current : { ...current, clinician_id: ownVetId }));
+  }, [ownVetId]);
   const allowed =
     publicForm ||
     (id
@@ -115,14 +129,20 @@ export default function RecordForm({ kind, publicForm = false }) {
   const recordedStatus = kind === 'pet' && draftRecord?.reproductive_status;
   const historicalStatus = recordedStatus === values.reproductive_status &&
     values.sex === draftRecord?.sex && !validReproductiveStatus(values.sex, recordedStatus);
+  // A pet owner editing their own account changes only their contact details; the notes are the clinic's.
+  const selfService = !preview && auth?.user?.role === 'pet_owner';
   const visibleFields = definition.fields.filter((field) => {
     if (kind === 'owner' && field.name === 'clinic_id') return needsOwnerClinic;
+    if (kind === 'owner' && field.name === 'notes' && selfService) return false;
     return !field.when || field.when(values);
   }).map((field) => {
     if (kind === 'visit' && (
       (field.name === 'clinic_id' && !chooseVisitClinic) ||
-      field.name === 'clinician_id' || (id && field.name === 'pet_id')
+      (id && (field.name === 'clinician_id' || field.name === 'pet_id'))
     )) return { ...field, type: 'text', required: false, source: null, readOnly: true, hint: 'Read only' };
+    if (kind === 'visit' && field.name === 'clinician_id' && !visitClinicId) {
+      return { ...field, locked: true, placeholder: 'Pick a clinic first' };
+    }
     if (field.name === 'reproductive_status' && historicalStatus) {
       return { ...field, recordedLabel: `${draftRecord.reproductive_status_label || recordedStatus} (historical value)` };
     }
@@ -136,6 +156,9 @@ export default function RecordForm({ kind, publicForm = false }) {
   };
   function fieldOptions(field) {
     let choices = field.options || options.data?.[field.source] || [];
+    if (field.source === 'clinicians') {
+      choices = choices.filter((item) => String(item.clinic_id) === String(visitClinicId));
+    }
     if (field.source === 'visits' && values.pet_id) {
       choices = choices.filter((item) => !item.pet_id || String(item.pet_id) === String(values.pet_id));
     }
@@ -153,6 +176,11 @@ export default function RecordForm({ kind, publicForm = false }) {
     setValues((current) => {
       const next = { ...current, [name]: value };
       if (kind === 'medication' && name === 'pet_id' && value !== current.pet_id) next.visit_id = '';
+      if (kind === 'visit' && name === 'clinic_id' && value !== current.clinic_id) {
+        // The vet must work at the chosen clinic: keep the user if they do, otherwise choose again.
+        const self = visitAssignment?.clinician_id;
+        next.clinician_id = vetAtClinic(self, value) ? String(self) : '';
+      }
       if (kind === 'pet' && name === 'sex' && !validReproductiveStatus(value, current.reproductive_status)) {
         next.reproductive_status = '';
       }
@@ -234,8 +262,17 @@ export default function RecordForm({ kind, publicForm = false }) {
           throw new Error(
             'The backend did not return a saved record. No save was confirmed.',
           );
+        // The pet is saved first; a chosen photo is then uploaded on its own (ADR-0048).
+        let photoError = '';
+        if (kind === 'pet' && values.photo instanceof File && api.uploadPetPhoto) {
+          try {
+            await api.uploadPetPhoto(result.id, values.photo);
+          } catch (error) {
+            photoError = error.errors?.photo?.[0]?.message || error.message;
+          }
+        }
         navigate(`${prefix}${definition.detailPath}${result.id}`, {
-          state: { saved: true },
+          state: { saved: true, photoError },
         });
       }
     } catch (error) {
@@ -255,7 +292,9 @@ export default function RecordForm({ kind, publicForm = false }) {
   }
   const heading = publicForm
     ? definition.title
-    : `${id ? 'Edit' : 'Create'} ${definition.title}`;
+    : kind === 'owner' && selfService
+      ? 'Edit my account'
+      : `${id ? 'Edit' : 'Create'} ${definition.title}`;
   if (registrationStatus) return <Notice>{registrationStatus}</Notice>;
   return (
     <>
@@ -319,6 +358,7 @@ export default function RecordForm({ kind, publicForm = false }) {
                 field={{
                   ...field,
                   disabled:
+                    field.locked ||
                     (field.source && (field.type === 'pet'
                       ? options.loading || Boolean(options.error)
                       : !options.data?.[field.source]?.length)) ||

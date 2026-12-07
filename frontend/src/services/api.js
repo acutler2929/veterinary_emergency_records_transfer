@@ -11,7 +11,8 @@ let csrfToken = '';
 // uses the Django session cookie; no credentials or records go into browser storage
 export async function request(path, options = {}) {
   const headers = { Accept: 'application/json', ...options.headers };
-  if (options.body) headers['Content-Type'] = 'application/json';
+  // A FormData upload sets its own multipart Content-Type.
+  if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
   if (options.method && options.method !== 'GET')
     headers['X-CSRFToken'] = csrfToken;
   let response;
@@ -123,6 +124,12 @@ export const recordsApi = {
   pet: (id) => request(recordPath('pets', id)),
   savePet: save('pets'),
   archivePet: archive('pets'),
+  uploadPetPhoto: (id, file) => {
+    const body = new FormData();
+    body.append('photo', file);
+    return request(`${recordPath('pets', id)}photo/`, { method: 'POST', body });
+  },
+  removePetPhoto: (id) => request(`${recordPath('pets', id)}photo/`, { method: 'DELETE' }),
   clinics: () => request(recordPath('clinics')),
   clinic: (id) => request(recordPath('clinics', id)),
   saveClinic: save('clinics'),

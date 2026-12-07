@@ -77,7 +77,7 @@ export const formDefinitions = {
       relationship('microchip_status', 'Microchip status', 'microchip_statuses', false),
       field('microchip_id', 'Microchip ID'),
       field('photo', 'Pet photograph', 'file', false, {
-        hint: 'Choose an optional JPEG, PNG, or WebP for form review. No image is uploaded or saved.',
+        hint: 'Optional JPEG, PNG, or WebP, up to 10 MB. It is saved with the pet; you can change it later on the pet page.',
       }),
       notes('notes', 'Medical notes', { attachments: true }),
       ...findings('allergies', 'Allergies'),
@@ -108,7 +108,10 @@ export const formDefinitions = {
         source: 'pets', hint: 'Search by pet or owner name, patient ID, owner ID, phone number, or microchip ID.',
       }),
       relationship('clinic_id', 'Clinic', 'clinics'),
-      field('clinician_id', 'Clinician'),
+      field('clinician_id', 'Clinician', 'select', true, {
+        source: 'clinicians',
+        hint: 'Veterinarians at the visit clinic.',
+      }),
       relationship('entry_type', 'Entry type', 'entry_types', false),
       field('reason', 'Visit reason'),
       field('occurred_at', 'Visit date and time', 'datetime-local', true, {

@@ -51,9 +51,10 @@ export function PageHeading({
   title,
   description,
   children,
+  className = '',
 }) {
   return (
-    <header className="page-heading">
+    <header className={`page-heading ${className}`.trim()}>
       <div>
         {eyebrow && <p className="eyebrow">{eyebrow}</p>}
         <h1>{title}</h1>
