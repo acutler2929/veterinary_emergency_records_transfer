@@ -298,6 +298,11 @@ main#main-content {
 .page-heading p:last-child {
   margin-bottom: 0;
 }
+/* The dashboard welcome sits closer to the top bar. */
+.page-heading.dashboard-heading {
+  margin-top: -10px;
+  margin-bottom: 18px;
+}
 .actions,
 .form-actions {
   display: flex;
@@ -619,6 +624,87 @@ select:disabled {
 .record-list {
   margin-top: 15px;
 }
+/* Pet owner dashboard: banner and "My information" on top, "My pets" and "Upcoming visits" below. */
+.owner-dashboard > .dashboard-banner,
+.owner-dashboard > .card {
+  margin-bottom: 0;
+}
+.owner-info-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+.owner-info-list div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 10px;
+}
+.owner-info-list dt {
+  color: var(--muted);
+}
+.owner-info-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Pet owner dashboard: one card per pet, with its photo and the basics. */
+.owner-pets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.owner-pet-card {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid #e2ece9;
+  border-radius: 10px;
+  background: #f7faf9;
+  color: #20383e;
+  text-decoration: none;
+}
+.owner-pet-card:hover {
+  border-color: var(--teal);
+}
+.owner-pet-card:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+.owner-pet-photo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 104px;
+  height: 104px;
+  border-radius: 12px;
+  overflow: hidden;
+  color: #4c8384;
+  background: #eaf3f2;
+}
+.owner-pet-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.owner-pet-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.owner-pet-text strong {
+  font-size: 17px;
+  color: #20383e;
+}
+.owner-pet-text .text-link {
+  margin-top: 4px;
+}
 .patient-row {
   display: flex;
   gap: 12px;
@@ -851,8 +937,8 @@ td {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 112px;
-  height: 112px;
+  width: 160px;
+  height: 160px;
   border-radius: 15px;
   color: #4c8384;
   background: #eaf3f2;
@@ -863,10 +949,74 @@ td {
   flex: 1;
   overflow-wrap: anywhere;
 }
+/* The photo sits inside the box at its own shape, never cut off; the box colour fills any space around it. */
+.pet-photo {
+  position: relative;
+}
 .pet-photo img {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+}
+.pet-photo-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 180px;
+}
+/* The photo is a button: clicking it opens the enlarged view. */
+.pet-photo-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.pet-photo-open:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: -3px;
+}
+.photo-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 24px 24px;
+  background: rgba(15, 32, 36, 0.85);
+  cursor: zoom-out;
+}
+.photo-viewer img {
+  max-width: min(92vw, 1600px);
+  max-height: calc(100vh - 96px);
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  cursor: default;
+}
+.photo-viewer-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+}
+.pet-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.pet-photo-column .field-error {
+  margin: 0;
+  text-align: center;
 }
 .patient-summary h2 {
   margin: 0 0 5px;
@@ -1439,8 +1589,8 @@ td {
     justify-content: space-between;
   }
   .pet-photo {
-    width: 80px;
-    height: 80px;
+    width: 112px;
+    height: 112px;
   }
   table {
     font-size: 11px;

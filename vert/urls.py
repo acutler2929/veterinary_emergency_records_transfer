@@ -13,6 +13,7 @@ urlpatterns = [
    path("api/frontend/owners/<int:pk>/", frontend_api.owner, name="frontend_owner"),
    path("api/frontend/pets/", frontend_api.pets, name="frontend_pets"),
    path("api/frontend/pets/<int:pk>/", frontend_api.pet, name="frontend_pet"),
+   path("api/frontend/pets/<int:pk>/photo/", frontend_api.pet_photo, name="frontend_pet_photo"),
    path("api/frontend/clinics/", frontend_api.clinics, name="frontend_clinics"),
    path("api/frontend/clinics/<int:pk>/", frontend_api.clinic, name="frontend_clinic"),
    path("api/frontend/visits/", frontend_api.visits, name="frontend_visits"),

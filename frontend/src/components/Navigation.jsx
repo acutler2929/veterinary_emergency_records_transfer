@@ -24,7 +24,9 @@ function loadOrder(key) {
   return defaults;
 }
 
-export default function Navigation({ prefix, storageKey, permissions, onNavigate }) {
+// `overrides` changes an item for this person, e.g. a pet owner's "Pet Owners" becomes "My account".
+export default function Navigation({ prefix, storageKey, permissions, onNavigate, overrides = {} }) {
+  const item = (id) => ({ ...navigation.find((entry) => entry.id === id), ...overrides[id] });
   const [order, setOrder] = useState(() => loadOrder(storageKey));
   const [announcement, setAnnouncement] = useState('');
   const dragged = useRef(null);
@@ -34,7 +36,7 @@ export default function Navigation({ prefix, storageKey, permissions, onNavigate
     const next = order.filter((item) => item !== id);
     next.splice(order.indexOf(targetId), 0, id);
     setOrder(next);
-    const label = navigation.find((item) => item.id === id).label;
+    const { label } = item(id);
     let message = `${label} moved to position ${visibleOrder.indexOf(targetId) + 1} of ${visibleOrder.length}.`;
     try {
       // Only stable menu IDs are stored, under this browser's user preference.
@@ -49,7 +51,7 @@ export default function Navigation({ prefix, storageKey, permissions, onNavigate
     <>
       <nav aria-label="Main navigation">
         {visibleOrder.map((id) => {
-          const { to, icon, label } = navigation.find((item) => item.id === id);
+          const { to, icon, label } = item(id);
           return (
             <div
               className="nav-item"

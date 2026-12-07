@@ -122,6 +122,11 @@ describe('record relationships and historical values', () => {
   const visitOptions = {
     pets: visitPets,
     visit_assignment: visitAssignment,
+    clinicians: [
+      { id: 5, name: 'Test clinician', clinic_id: 2 },
+      { id: 6, name: 'Second vet', clinic_id: 2 },
+      { id: 7, name: 'Other clinic vet', clinic_id: 3 },
+    ],
     visit_statuses: [{ value: 'completed', label: 'Completed' }],
   };
 
@@ -144,7 +149,7 @@ describe('record relationships and historical values', () => {
     expect(await matches(followUp)).toEqual(source);
   });
 
-  it('saves only a selected pet and displays the assigned clinic and clinician as read-only', async () => {
+  it('saves only a selected pet and a vet from the assigned clinic, which is read-only', async () => {
     const user = userEvent.setup();
     const saveVisit = vi.fn().mockResolvedValue({ id: 42 });
     setup({
@@ -154,11 +159,14 @@ describe('record relationships and historical values', () => {
 
     const pet = await screen.findByRole('combobox', { name: 'Pet' });
     const clinic = screen.getByRole('textbox', { name: 'Clinic' });
-    const clinician = screen.getByRole('textbox', { name: 'Clinician' });
+    const clinician = screen.getByRole('combobox', { name: /^Clinician/ });
     expect(clinic).toHaveValue('Test clinic');
-    expect(clinician).toHaveValue('Test clinician');
     expect(clinic).toHaveAttribute('readonly');
-    expect(clinician).toHaveAttribute('readonly');
+    await waitFor(() => expect(clinician).toHaveValue('5'));
+    const vets = within(clinician).getAllByRole('option').map((option) => option.textContent);
+    expect(vets).toContain('Second vet');
+    expect(vets).not.toContain('Other clinic vet');
+    await user.selectOptions(clinician, '6');
     await user.type(pet, '101');
     await user.click(await screen.findByRole('option', { name: /Pepper/ }));
     await user.clear(pet);
@@ -179,7 +187,7 @@ describe('record relationships and historical values', () => {
     expect(await screen.findByText('Saved visit detail')).toBeInTheDocument();
     expect(saveVisit).toHaveBeenCalledWith(expect.objectContaining({ pet_id: '12' }), undefined);
     expect(saveVisit.mock.calls[0][0]).not.toHaveProperty('clinic_id');
-    expect(saveVisit.mock.calls[0][0]).not.toHaveProperty('clinician_id');
+    expect(saveVisit.mock.calls[0][0].clinician_id).toBe('6');
   });
 
   it('blocks visit creation when the authenticated assignment is unavailable', async () => {
@@ -272,6 +280,28 @@ describe('record relationships and historical values', () => {
       expect.objectContaining({ adopted: null, notes: 'Fictional notes' }),
       '42',
     );
+  });
+
+  it('saves the pet first, then uploads a chosen photo for it', async () => {
+    const user = userEvent.setup();
+    const calls = [];
+    const savePet = vi.fn().mockImplementation(async () => { calls.push('save'); return { id: 42 }; });
+    const uploadPetPhoto = vi.fn().mockImplementation(async () => { calls.push('photo'); return { id: 42 }; });
+    setup({
+      options: async () => ({ owners: [{ id: 101, first_name: 'Jamie', last_name: 'Smith' }] }),
+      pet: async () => ({ id: 42, name: 'Sample dog', species: 'dog', owner_id: 101, permissions: { update: true } }),
+      savePet,
+      uploadPetPhoto,
+    }, { kind: 'pet', id: 42 });
+
+    await screen.findByDisplayValue('Sample dog');
+    const file = new File(['fictional'], 'dog.jpg', { type: 'image/jpeg' });
+    await user.upload(screen.getByLabelText(/Pet photograph/), file);
+    await user.click(screen.getByRole('button', { name: 'Save record' }));
+    expect(await screen.findByText('Saved pet detail')).toBeInTheDocument();
+    expect(savePet.mock.calls[0][0]).not.toHaveProperty('photo');
+    expect(uploadPetPhoto).toHaveBeenCalledWith(42, file);
+    expect(calls).toEqual(['save', 'photo']);
   });
 });
 

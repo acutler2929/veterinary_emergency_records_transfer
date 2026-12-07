@@ -49,6 +49,7 @@ class FrontendSessionTests(TestCase):
         payload = response.json()
         self.assertIsNone(payload["role"])
         self.assertIsNone(payload["user"]["role"])
+        self.assertIsNone(payload["user"]["clinic_name"])
         self.assertEqual(payload["permissions"], {})
 
     def test_approved_provider_session_has_clinic_permissions(self):
@@ -63,6 +64,7 @@ class FrontendSessionTests(TestCase):
         payload = response.json()
         self.assertEqual(payload["role"], Profile.Role.VETERINARIAN)
         self.assertEqual(payload["user"]["role"], Profile.Role.VETERINARIAN)
+        self.assertEqual(payload["user"]["clinic_name"], "Session Clinic")
         self.assertTrue(payload["permissions"]["pets_create"])
         self.assertTrue(payload["permissions"]["clinics_read"])
         self.assertFalse(payload["permissions"]["clinics_edit"])

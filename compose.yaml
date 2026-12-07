@@ -61,6 +61,7 @@ services:
       VERT_CONSOLE_EMAIL: ${VERT_CONSOLE_EMAIL:-False}
     volumes:
       - db-app:/run/vert-app:ro
+      - media:/app/media
     ports:
       - "127.0.0.1:${VERT_HTTP_PORT:-8000}:8000"
 
@@ -68,3 +69,4 @@ volumes:
   pgdata:
   db-owner:
   db-app:
+  media:

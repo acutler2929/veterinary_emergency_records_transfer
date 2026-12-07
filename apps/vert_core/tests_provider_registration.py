@@ -69,7 +69,7 @@ class ProviderRegistrationTests(TestCase):
         self.assertIsNone(payload["role"])
         self.assertEqual(payload["enrollment_status"], "pending")
         self.assertEqual(payload["permissions"], {})
-        self.assertEqual(payload["login_label"], "Username or email")
+        self.assertEqual(payload["login_label"], "Username, email or phone")
         self.assertEqual(self.client.get("/api/frontend/dashboard/").status_code, 403)
         self.assertEqual(self.client.get("/api/frontend/options/").status_code, 403)
         admin = self.client.get(reverse("admin:auth_user_change", args=[user.pk]))
@@ -177,4 +177,7 @@ class ProviderRegistrationTests(TestCase):
         self.assertIsNone(payload["enrollment_status"])
         self.assertTrue(payload["permissions"]["pets_create"])
         self.assertEqual(self.client.get(f"/api/frontend/clinics/{approved_clinic.pk}/").status_code, 200)
-        self.assertEqual(self.client.get(f"/api/frontend/clinics/{other_clinic.pk}/").status_code, 404)
+        # Approved staff look up every clinic, read-only.
+        other = self.client.get(f"/api/frontend/clinics/{other_clinic.pk}/")
+        self.assertEqual(other.status_code, 200)
+        self.assertFalse(other.json()["permissions"]["update"])

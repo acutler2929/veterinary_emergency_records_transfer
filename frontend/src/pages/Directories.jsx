@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import UpcomingVisitClinic from '../components/UpcomingVisitClinic';
+import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import useDashboard from '../hooks/useDashboard';
 import useResource from '../hooks/useResource';
-import { lookupText, ownerLabel, petLabel } from '../utils/labels';
+import { lookupText, ownerLabel, petLabel, petOwner } from '../utils/labels';
 import {
   Card,
   DateValue,
@@ -20,22 +21,22 @@ import {
 
 const directories = {
   owners: {
-    title: 'Pet owners',
+    title: 'Pet Owners',
     description: 'Contact profiles maintained by your veterinary team.',
     singular: 'Owner',
     create: '/owners/new',
     headers: ['Owner', 'Contact', 'Owner ID', ''],
     empty: 'No owner profiles available',
-    searchFirst: 'Type an owner name, email, phone or address.',
+    searchFirst: 'Type an owner name, email, phone number or address.',
   },
   pets: {
-    title: 'Pet records',
+    title: 'Pet Records',
     description: 'Find an authorized patient and open the medical record.',
     singular: 'Pet',
     create: '/pets/new',
     headers: ['Patient', 'Owner', 'Species / breed', ''],
     empty: 'No pet records available',
-    searchFirst: 'Type a pet name, owner name or microchip ID.',
+    searchFirst: 'Type a pet name, owner name, phone number or microchip ID.',
   },
   visits: {
     title: 'Visits',
@@ -49,33 +50,45 @@ const directories = {
   clinics: {
     title: 'Veterinary Clinics',
     description: 'Authorized clinic information and contact details.',
+    singular: 'Clinic',
+    create: '/clinics/new',
     headers: ['Clinic', 'Address', 'Phone', ''],
     empty: 'No clinics available',
   },
 };
 
+const OWNER_VISITS_SHOWN = 5;
+
 export default function Directory({ kind }) {
-  const { api, can, hasClinicScope } = useWorkspace();
+  const { api, can, preview, hasClinicScope } = useWorkspace();
+  const auth = useAuth();
+  // A pet owner has only a few records of their own, so their lists show at once.
+  const isOwner = !preview && auth?.user?.role === 'pet_owner';
   const location = useLocation();
   const definition = directories[kind];
   const [query, setQuery] = useState('');
   const search = query.trim().toLowerCase();
   const petDirectory = kind === 'owners' || kind === 'pets';
-  const hasUpcomingDefault = petDirectory && hasClinicScope;
+  // Vets, front desk and an admin who picked a clinic first see the pets and owners with upcoming visits.
+  const hasUpcomingDefault = petDirectory && hasClinicScope && !isOwner;
   const showUpcoming = hasUpcomingDefault && !search;
-  const waiting = !showUpcoming && !search && Boolean(definition.searchFirst);
+  // Otherwise some lists show nothing until someone types; a pet owner's own lists show at once.
+  const waiting = !showUpcoming && !search && Boolean(definition.searchFirst) && !isOwner;
   const dashboard = useDashboard(hasUpcomingDefault);
   const directory = useResource(showUpcoming ? null : api[kind]);
   const resource = showUpcoming ? dashboard : directory;
-  const rows = showUpcoming
+  const matches = showUpcoming
     ? dashboard.data?.[`upcoming_${kind}`] || []
     : (waiting ? [] : directory.data || []).filter((item) => !search || lookupText(item).includes(search));
+  // A pet owner's Visits tab opens with their 5 latest visits; typing a pet's name shows all of its visits.
+  const ownerPreview = isOwner && kind === 'visits' && !search;
+  const rows = ownerPreview ? matches.slice(0, OWNER_VISITS_SHOWN) : matches;
   function cells(item) {
     if (kind === 'owners')
       return (
         <>
           <td>
-            <strong>{item.name}</strong>
+            <strong>{ownerLabel(item)}</strong>
           </td>
           <td>
             <div>
@@ -92,13 +105,13 @@ export default function Directory({ kind }) {
       return (
         <>
           <td>
-            <strong>{item.name}</strong>
+            <strong>{petLabel(item)}</strong>
           </td>
           <td>
-            <Value>{item.owner_name}</Value>
+            {ownerLabel(petOwner(item))}
           </td>
           <td>
-            <Value>{item.species}</Value>
+            <Value>{item.species_label || item.species}</Value>
             <small>
               <Value>{item.breed}</Value>
             </small>
@@ -118,7 +131,7 @@ export default function Directory({ kind }) {
           </td>
           <td>
             <span className="badge">
-              <Value>{item.status}</Value>
+              <Value>{item.status_label || item.status}</Value>
             </span>
           </td>
         </>
@@ -144,8 +157,8 @@ export default function Directory({ kind }) {
         title={definition.title}
         description={definition.description}
       >
-        {petDirectory && <UpcomingVisitClinic />}
-        {definition.create && can(`${kind}_create`) && (
+        {petDirectory && !isOwner && <UpcomingVisitClinic />}
+        {definition.create && can(`${kind}_create`) && (!preview || kind !== 'clinics') && (
           <RecordLink className="button" to={definition.create}>
             <Icon name="plus" />
             Create {definition.singular}
@@ -158,12 +171,14 @@ export default function Directory({ kind }) {
         <Search
           value={query}
           onChange={setQuery}
-          label={`Search ${definition.title.toLowerCase()}`}
+          label={`Search loaded ${definition.title.toLowerCase()}`}
         />
-        {waiting && resource.data ? (
-          <EmptyState title={`Search ${definition.title.toLowerCase()}`}>
-            {definition.searchFirst}
-          </EmptyState>
+        {waiting ? (
+          !resource.loading && !resource.error && (
+            <EmptyState title={`Search ${definition.title.toLowerCase()}`}>
+              {definition.searchFirst}
+            </EmptyState>
+          )
         ) : rows.length ? (
           <div className="table-wrap">
             <table>
@@ -199,6 +214,11 @@ export default function Directory({ kind }) {
                 ))}
               </tbody>
             </table>
+            {ownerPreview && matches.length > rows.length && (
+              <p className="table-note">
+                Showing the {rows.length} latest of {matches.length} visits. Type a pet&apos;s name to see all of its visits.
+              </p>
+            )}
           </div>
         ) : !resource.loading && !resource.error && (
           <EmptyState title={showUpcoming && !dashboard.data?.upcoming_visits?.length
@@ -210,10 +230,6 @@ export default function Directory({ kind }) {
               : 'Try another search, or return when authorized records are available.'}
           </EmptyState>
         )}
-        <p className="table-note">
-          Search covers loaded authorized records. The backend must provide
-          filtering and pagination for larger lists.
-        </p>
       </Card>
     </>
   );

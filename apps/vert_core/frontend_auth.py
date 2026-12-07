@@ -26,15 +26,19 @@ def session_data(request):
             "name": request.user.get_full_name() or request.user.get_username(),
             "email": request.user.email,
             "role": access.role,
+            # The clinic a vet or front-desk worker belongs to, shown under the dashboard welcome.
+            "clinic_name": profile.clinic.name if access.clinic_id and profile and profile.clinic_id else None,
+            # A pet owner's own owner record, for the "My account" menu item.
+            "owner_id": access.owner_id,
         }
-    login_field = LoginForm(request=request).fields["login"]
     return {
         "user": user,
         "enrollment_status": enrollment_status,
         "role": access.role,
         "permissions": access.permissions,
         "csrf_token": get_token(request),
-        "login_label": str(login_field.widget.attrs.get("placeholder") or login_field.label),
+        # Username or email (allauth), or a pet owner's phone number (auth_backend.py, ADR-0049).
+        "login_label": "Username, email or phone",
     }
 
 

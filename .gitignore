@@ -39,3 +39,6 @@ package-lock.json
 .backend-test/
 __pycache__/
 *.py[cod]
+
+# Uploaded pet photos (ADR-0048) stay on the server, never in git.
+media/

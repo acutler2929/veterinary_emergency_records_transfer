@@ -73,6 +73,10 @@ export default function AppLayout({ preview = false }) {
             prefix={prefix}
             storageKey={navigationKey}
             permissions={preview ? {} : permissions}
+            // A pet owner's "Pet Owners" item is their own profile.
+            overrides={isOwner && !preview && auth?.user?.owner_id
+              ? { owners: { to: `/owners/${auth.user.owner_id}`, label: 'My Account', icon: 'account' } }
+              : {}}
             onNavigate={() => setMenuOpen(false)}
           />
           <div className="sidebar-bottom">

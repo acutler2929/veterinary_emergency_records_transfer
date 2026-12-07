@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ownerLabel, petLabel, petOwner } from '../utils/labels';
 import { isDog } from '../utils/validation';
+import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import useResource from '../hooks/useResource';
 import {
@@ -20,9 +21,139 @@ function SavedNotice() {
   const location = useLocation();
   if (location.state?.archiveMessage)
     return <Notice>{location.state.archiveMessage}</Notice>;
+  if (location.state?.saved && location.state.photoError)
+    return (
+      <Notice danger>
+        The pet was saved, but the photo was not: {location.state.photoError} Try again with Add photo.
+      </Notice>
+    );
   return location.state?.saved ? (
     <Notice>The backend confirmed this record was saved.</Notice>
   ) : null;
+}
+
+// Keep media same-origin and reject protocol-relative or backslash URLs.
+function safePhotoUrl(url) {
+  return typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !/[\\\s]/.test(url)
+    ? url
+    : null;
+}
+
+// The photo at full size over the page. Escape, Close or a click outside the photo closes it.
+function PhotoViewer({ url, name, onClose }) {
+  const closeButton = useRef(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement;
+    closeButton.current?.focus();
+    function onKey(event) {
+      if (event.key === 'Escape') close.current();
+      if (event.key === 'Tab') {
+        event.preventDefault(); // keep focus inside the viewer; Close is its only control
+        closeButton.current?.focus();
+      }
+    }
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      opener?.focus?.();
+    };
+  }, []);
+  return (
+    <div className="photo-viewer" role="dialog" aria-modal="true" aria-label={`${name}, enlarged photo`} onClick={onClose}>
+      <img src={url} alt={`${name}, enlarged patient photograph`} onClick={(event) => event.stopPropagation()} />
+      <button ref={closeButton} type="button" className="button secondary photo-viewer-close" onClick={onClose}>
+        Close
+      </button>
+    </div>
+  );
+}
+
+// The pet's photo, with Add / Change / Remove for vets, admins and the pet's owners
+// Clicking the photo opens it enlarged.
+function PetPhoto({ pet, onChanged }) {
+  const { api } = useWorkspace();
+  const input = useRef(null);
+  const [failed, setFailed] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState('');
+  const [enlarged, setEnlarged] = useState(false);
+  const url = safePhotoUrl(pet.photo_url);
+  const canChange = pet.can_change_photo === true && Boolean(api.uploadPetPhoto);
+
+  async function run(action) {
+    setBusy(true);
+    setError('');
+    setConfirming(false);
+    try {
+      await action();
+      onChanged();
+    } catch (problem) {
+      setError(problem.errors?.photo?.[0]?.message || problem.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function choose(event) {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) run(() => api.uploadPetPhoto(pet.id, file));
+  }
+  return (
+    <div className="pet-photo-column">
+      <div className="pet-photo">
+        {url && failed !== url ? (
+          <button type="button" className="pet-photo-open" title="Click to enlarge" onClick={() => setEnlarged(true)}>
+            <img src={url} alt={`${pet.name}, patient photograph`} onError={() => setFailed(url)} />
+            <span className="sr-only"> (open larger)</span>
+          </button>
+        ) : (
+          <span role="img" aria-label="Pet photograph unavailable">
+            <Icon name="paw" size={48} />
+          </span>
+        )}
+      </div>
+      {canChange && (
+        <div className="pet-photo-actions">
+          <input
+            ref={input}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            tabIndex={-1}
+            aria-label={`Choose a photo of ${pet.name}`}
+            onChange={choose}
+          />
+          {confirming ? (
+            <>
+              <span>Remove photo?</span>
+              <button type="button" className="text-link toggle-link" onClick={() => run(() => api.removePetPhoto(pet.id))}>
+                Yes
+              </button>
+              <button type="button" className="text-link toggle-link" onClick={() => setConfirming(false)}>
+                No
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="text-link toggle-link" disabled={busy} onClick={() => input.current?.click()}>
+                {busy ? 'Saving…' : url ? 'Change photo' : 'Add photo'}
+              </button>
+              {url && !busy && (
+                <button type="button" className="text-link toggle-link" onClick={() => setConfirming(true)}>
+                  Remove
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {enlarged && <PhotoViewer url={url} name={pet.name} onClose={() => setEnlarged(false)} />}
+    </div>
+  );
 }
 
 function ArchiveAction({ record, label, archive, returnTo }) {
@@ -93,6 +224,9 @@ export function OwnerDetail() {
   const { api, can, preview } = useWorkspace();
   const resource = useResource(api.owner, id);
   const owner = resource.data;
+  const auth = useAuth();
+  // A pet owner looking at their own account (the "My account" menu item).
+  const ownAccount = !preview && owner && String(auth?.user?.owner_id) === String(owner.id);
   return (
     <>
       <PageHeading
@@ -100,7 +234,9 @@ export function OwnerDetail() {
         description={`Owner ID: ${id}`}
       >
         {owner && (preview || owner.permissions?.update) && (
-          <RecordLink className="button secondary" to={`/owners/${id}/edit`}>Edit owner</RecordLink>
+          <RecordLink className="button secondary" to={`/owners/${id}/edit`}>
+            {ownAccount ? 'Edit my details' : 'Edit owner'}
+          </RecordLink>
         )}
         {owner && can('pets_create') && (
           <RecordLink className="button" to={`/pets/new?owner_id=${id}`}>
@@ -227,19 +363,10 @@ export function PetDetail() {
   const { api, can, preview } = useWorkspace();
   const resource = useResource(api.pet, id);
   const pet = resource.data;
-  const [failedPhoto, setFailedPhoto] = useState(null);
   // Holds the pet ID whose full visit list is open, so it closes again on another pet's page.
   const [allVisitsFor, setAllVisitsFor] = useState(null);
   // Same idea for inactive medications: hidden until opened, and closed again on another pet's page.
   const [inactiveMedsFor, setInactiveMedsFor] = useState(null);
-  // Keep media same-origin and reject protocol-relative or backslash URLs.
-  const photoUrl =
-    typeof pet?.photo_url === 'string' &&
-    pet.photo_url.startsWith('/') &&
-    !pet.photo_url.startsWith('//') &&
-    !/[\\\s]/.test(pet.photo_url)
-      ? pet.photo_url
-      : null;
   const activeMedications =
     pet?.medications?.filter((item) => item.active === true) || [];
   const medicationFinding = activeMedications.length
@@ -248,7 +375,8 @@ export function PetDetail() {
   const recentProcedures = (pet?.visits || [])
     .filter((visit) => visit.entry_type === 'procedure' && visit.status === 'completed')
     .slice(0, 5);
-  const canCreateVisit = pet && can('visits_create');
+  // Visits stay at the pet's own clinic, so another clinic's patient gets no Create visit button.
+  const canCreateVisit = pet && can('visits_create') && pet.can_add_visit !== false;
   // Visits arrive newest first: show the 3 newest and keep the rest behind the toggle.
   const visits = pet?.visits || [];
   const showAllVisits = allVisitsFor === id;
@@ -281,19 +409,7 @@ export function PetDetail() {
       <ResourceState resource={resource} />
       {pet && <>
       <section className="patient-summary">
-        <div className="pet-photo">
-          {photoUrl && failedPhoto !== photoUrl ? (
-            <img
-              src={photoUrl}
-              alt={`${pet.name}, patient photograph`}
-              onError={() => setFailedPhoto(photoUrl)}
-            />
-          ) : (
-            <span role="img" aria-label="Pet photograph unavailable">
-              <Icon name="paw" size={48} />
-            </span>
-          )}
-        </div>
+        <PetPhoto key={`${pet.id}-${pet.photo_url}`} pet={pet} onChanged={resource.retry} />
         <div>
           <h2>{pet ? petLabel(pet) : 'Patient information unavailable'}</h2>
           <p>

@@ -1,7 +1,11 @@
 """Settings shared by PostgreSQL deployments and the isolated unit tests."""
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Uploaded pet photos (ADR-0048). Nothing here is served directly: each photo goes through an access check.
+MEDIA_ROOT = Path(os.environ.get("VERT_MEDIA_ROOT") or BASE_DIR / "media")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
