@@ -1,0 +1,46 @@
+# VERT Requirements Traceability Matrix
+
+This matrix connects the software requirements to their implementation and corresponding test cases.
+
+- Verified: Testing supports the documented requirement.
+- Partial: Some acceptance criteria have been verified.
+- Unverified: Sufficient testing evidence is not available.
+
+## Functional Requirements
+
+| Requirement | Implementation | Test Cases | Status |
+| --- | --- | --- | --- |
+| FR 1 - Provider registration | [provider_registration.py](../apps/vert_core/provider_registration.py), [AuthPages.jsx](../frontend/src/pages/AuthPages.jsx) | [Provider Registration Tests](../apps/vert_core/tests_provider_registration.py) | Verified |
+| FR 2 - Login and authorization | [frontend_auth.py](../apps/vert_core/frontend_auth.py), [access.py](../apps/vert_core/access.py) | [Session Tests](../apps/vert_core/tests_frontend_auth.py), MR3 | Partial - Phone sign-in requires additional verification. |
+| FR 3 - Password recovery | [AuthPages.jsx](../frontend/src/pages/AuthPages.jsx), [urls.py](../vert/urls.py) | Password recovery workflow | Unverified |
+| FR 4 - Clinic information | [frontend_api.py](../apps/vert_core/frontend_api.py), [Directories.jsx](../frontend/src/pages/Directories.jsx) | [Record Tests](../apps/vert_core/tests_frontend_records.py), [Phone Tests](../apps/vert_core/tests_phone.py) | Verified |
+| FR 5 - Pet owner profile | [models.py](../apps/vert_core/models.py), [services.py](../apps/vert_core/services.py) | [Record Tests](../apps/vert_core/tests_frontend_records.py), MR11 | Verified |
+| FR 6 - Pet profile | [models.py](../apps/vert_core/models.py), [RecordForm.jsx](../frontend/src/forms/RecordForm.jsx) | [Record Form Tests](../frontend/src/test/RecordForm.test.jsx), [Record Tests](../apps/vert_core/tests_frontend_records.py) | Partial - Server-side photo storage requires additional verification. |
+| FR 7 - Pet maintenance and photos | [Details.jsx](../frontend/src/pages/Details.jsx), [pet_photos.py](../apps/vert_core/pet_photos.py) | [Frontend Update Tests](../frontend/src/test/FrontendUpdates.test.jsx), [Record Tests](../apps/vert_core/tests_frontend_records.py) | Partial - Server-side photo processing requires additional verification. |
+| FR 8 - Dashboard and record lookup | [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx), [Directories.jsx](../frontend/src/pages/Directories.jsx) | MR3, MR7, [Application Tests](../frontend/src/test/App.test.jsx) | Verified |
+| FR 9 - Visit creation | [RecordForm.jsx](../frontend/src/forms/RecordForm.jsx), [PetCombobox.jsx](../frontend/src/components/PetCombobox.jsx), [frontend_api.py](../apps/vert_core/frontend_api.py) | MR1, MR2, MR6, MR8 | Verified |
+| FR 10 - Visit documentation | [frontend_records.py](../apps/vert_core/frontend_records.py), [services.py](../apps/vert_core/services.py) | MR8, [Final Record Tests](../apps/vert_core/tests_final_records.py) | Verified |
+| FR 11 - Medication entry and FDA lookup | [MedicationCombobox.jsx](../frontend/src/components/MedicationCombobox.jsx), [openfda.py](../apps/medication_catalog/openfda.py) | [Medication Catalog Tests](../apps/medication_catalog/tests.py), [Record Form Tests](../frontend/src/test/RecordForm.test.jsx) | Partial - Live openFDA was not tested in the final run. |
+| FR 12 - Critical information | [Details.jsx](../frontend/src/pages/Details.jsx), [models.py](../apps/vert_core/models.py) | [Application Tests](../frontend/src/test/App.test.jsx), [Record Tests](../apps/vert_core/tests_frontend_records.py) | Verified |
+| FR 13 - Input integrity | [validation.js](../frontend/src/utils/validation.js), [frontend_api.py](../apps/vert_core/frontend_api.py) | MR5, MR11, [Validation Tests](../frontend/src/test/validation.test.js) | Verified |
+| FR 14 - Audit trail | [models.py](../apps/vert_core/models.py), [services.py](../apps/vert_core/services.py) | MR4, [Final Record Tests](../apps/vert_core/tests_final_records.py) | Partial - Author and editor tracking verified; full audit history unverified. |
+| FR 15 - Backup and recovery | [DATABASE.md](../DATABASE.md), [compose.yaml](../compose.yaml) | Database recovery procedures | Unverified |
+
+## Nonfunctional Requirements
+
+| Requirement | Implementation | Test Cases | Status |
+| --- | --- | --- | --- |
+| NFR 1 - Security | [access.py](../apps/vert_core/access.py), [settings.py](../vert/settings.py) | [Authentication Tests](../apps/vert_core/tests_frontend_auth.py), [Record Tests](../apps/vert_core/tests_frontend_records.py) | Partial - Hosted security configuration requires additional verification. |
+| NFR 2 - Usability | [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx), [RecordForm.jsx](../frontend/src/forms/RecordForm.jsx) | [Application Tests](../frontend/src/test/App.test.jsx), [Record Form Tests](../frontend/src/test/RecordForm.test.jsx) | Partial - Formal user acceptance testing was not performed. |
+| NFR 3 - Accessibility | [ui.jsx](../frontend/src/components/ui.jsx), [PetCombobox.jsx](../frontend/src/components/PetCombobox.jsx) | MR10, [Frontend Update Tests](../frontend/src/test/FrontendUpdates.test.jsx) | Partial - Full WCAG compliance was not verified. |
+| NFR 4 - Performance | [frontend_records.py](../apps/vert_core/frontend_records.py), [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx) | Response time and workload testing | Unverified |
+| NFR 5 - Reliability | [compose.yaml](../compose.yaml), [Dockerfile](../Dockerfile) | Uptime and recovery testing | Unverified |
+| NFR 6 - Maintainability | [services.py](../apps/vert_core/services.py), [frontend_api.py](../apps/vert_core/frontend_api.py), [WorkspaceContext.jsx](../frontend/src/context/WorkspaceContext.jsx) | Source review, Django tests, Vitest tests, frontend lint and build | Verified |
+| NFR 7 - Compatibility | [styles.css](../frontend/src/styles.css), [vite.config.js](../frontend/vite.config.js) | Frontend component testing | Unverified - Full browser compatibility testing was not completed. |
+
+## Related Documents
+
+- [Requirements Document](Requirements%20Document.pdf)
+- [Design Document](Design%20Document.pdf)
+- [Test Report](Test%20Report.md)
+- [Mutation Test Script](../scripts/mutation_test.py)
